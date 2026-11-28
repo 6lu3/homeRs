@@ -1,5 +1,5 @@
 // 学习计划纯逻辑测试：node test/study.test.js
-const { isDate, daysBetween, itemsOnDate, upcoming, progress, monthLayout } = require('../lib/study');
+const { isDate, daysBetween, itemsOnDate, upcoming, progress, monthLayout, episodeAsOf, maxEpisode, episodeInfo, monthGain } = require('../lib/study');
 
 let pass = 0, fail = 0;
 function check(name, fn) {
@@ -96,6 +96,67 @@ check('非法日期参数抛错', () => {
   throws(() => itemsOnDate([A], '2026-02-30'), BAD);
   throws(() => upcoming([A], ''), BAD);
   throws(() => progress(A, [], 'x', '2026-01-01'), BAD);
+});
+
+const R = pairs => pairs.map(([d, e]) => ({ date: '2033-' + d, episode: e }));
+const DD = d => '2033-' + d;
+
+check('episodeAsOf 沿用、乱序、end 上限', () => {
+  eq(episodeAsOf([], DD('03-01')), 0);
+  const r = R([['03-01', 2], ['03-03', 5]]);
+  eq(episodeAsOf(r, DD('03-02')), 2);
+  eq(episodeAsOf(r, DD('03-03')), 5);
+  eq(episodeAsOf(r, DD('03-10')), 5);
+  eq(episodeAsOf(r, DD('02-28')), 0);
+  eq(episodeAsOf(r.slice().reverse(), DD('03-10')), 5);
+  eq(episodeAsOf(R([['03-12', 30]]), DD('03-12'), DD('03-10')), 0);
+  eq(episodeAsOf(R([['02-01', 7]]), DD('03-05'), DD('03-10')), 7);
+});
+
+check('maxEpisode', () => {
+  const r = R([['03-01', 2], ['03-03', 5], ['03-12', 30]]);
+  eq(maxEpisode(r, DD('03-10')), 5);
+  eq(maxEpisode([], DD('03-10')), 0);
+  eq(maxEpisode(r), 30);
+});
+
+check('episodeInfo 主用例', () => {
+  eq(episodeInfo({ total: 30, records: R([['03-01', 2], ['03-03', 5]]), date: DD('03-03'), end: DD('03-10'), dayIndex: 3, totalDays: 10 }),
+    { episode: 5, prev: 2, recorded: true, gain: 3, percent: 17, expected: 9, diff: -4, finished: false });
+});
+
+check('episodeInfo 其他情形', () => {
+  const r = R([['03-01', 2], ['03-03', 5]]);
+  const a = episodeInfo({ total: 30, records: r, date: DD('03-02'), end: DD('03-10'), dayIndex: 2, totalDays: 10 });
+  eq([a.episode, a.prev, a.recorded, a.gain], [2, 2, false, 0]);
+  const b = episodeInfo({ total: 30, records: [], date: DD('03-02'), end: DD('03-10'), dayIndex: null, totalDays: 10 });
+  eq([b.episode, b.prev, b.recorded, b.gain, b.percent], [0, 0, false, 0, 0]);
+  eq(episodeInfo({ total: 30, records: R([['03-01', 10], ['03-02', 8]]), date: DD('03-02'), end: DD('03-10'), dayIndex: 2, totalDays: 10 }).gain, -2);
+  const ex = (total, dayIndex, totalDays) => episodeInfo({ total, records: [], date: DD('03-02'), end: DD('03-10'), dayIndex, totalDays }).expected;
+  eq(ex(10, 1, 3), 3); eq(ex(10, 2, 3), 7); eq(ex(5, 1, 2), 3);
+  const n = episodeInfo({ total: 30, records: r, date: DD('03-03'), end: DD('03-10'), dayIndex: null, totalDays: 10 });
+  eq([n.expected, n.diff], [null, null]);
+  const f1 = episodeInfo({ total: 5, records: R([['03-03', 5]]), date: DD('03-03'), end: DD('03-10'), dayIndex: 3, totalDays: 10 });
+  eq([f1.finished, f1.percent], [true, 100]);
+  const f2 = episodeInfo({ total: 5, records: R([['03-03', 9]]), date: DD('03-03'), end: DD('03-10'), dayIndex: 3, totalDays: 10 });
+  eq([f2.finished, f2.percent], [true, 100]);
+  const late = episodeInfo({ total: 30, records: R([['03-05', 4], ['03-12', 20]]), date: DD('03-12'), end: DD('03-10'), dayIndex: null, totalDays: 10 });
+  eq([late.episode, late.recorded], [4, false]);
+});
+
+check('episodeInfo total 无效', () => {
+  for (const t of [0, -1, 1.5, '30', undefined]) throws(() => episodeInfo({ total: t, records: [], date: DD('03-01'), end: DD('03-10'), dayIndex: 1, totalDays: 10 }), '总集数无效');
+});
+
+check('monthGain', () => {
+  const r = R([['02-20', 4], ['03-05', 10], ['03-30', 18], ['04-02', 20]]);
+  eq(monthGain(r, '2033-03'), 14);
+  eq(monthGain(r, '2033-04'), 2);
+  eq(monthGain(r, '2033-06'), 0);
+  eq(monthGain(R([['03-01', 10], ['04-05', 6]]), '2033-04'), -4);
+  eq(monthGain(r, '2033-04', DD('03-31')), 0);
+  throws(() => monthGain(r, '2033-13'), '月份格式应为 YYYY-MM');
+  throws(() => monthGain(r, '2033-1'), '月份格式应为 YYYY-MM');
 });
 
 console.log(`\n${pass} 通过，${fail} 失败`);

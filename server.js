@@ -205,6 +205,18 @@ if (!db.prepare('SELECT 1 FROM study_members LIMIT 1').get()) {
 }
 db.prepare('UPDATE study_plans SET member_id = (SELECT id FROM study_members ORDER BY sort, id LIMIT 1) WHERE member_id = 0').run();
 db.exec('CREATE INDEX IF NOT EXISTS idx_study_plans_member ON study_plans(member_id)');
+// 学习项的可选总集数（0 = 未启用）与每天「学到第几集」的记录；列同样靠 ALTER 补上
+if (!db.prepare('PRAGMA table_info(study_items)').all().some(c => c.name === 'total_episodes')) {
+  db.exec('ALTER TABLE study_items ADD COLUMN total_episodes INTEGER NOT NULL DEFAULT 0');
+}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS study_progress (
+    item_id INTEGER NOT NULL REFERENCES study_items(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    episode INTEGER NOT NULL,
+    PRIMARY KEY (item_id, date)
+  );
+`);
 
 // 每周工作：人员 → 记录（只有「已做」）和待办（单独一张表，可选日期）。建表、预置默认人员、旧待办迁移都在 lib/work-db.js
 // 删人员会级联删记录和待办；本版本不提供删除人员
@@ -923,11 +935,23 @@ function studyFields(b) {
   if (end_date < start_date) throw new HttpError(400, '结束日期不能早于开始日期');
   return { name, start_date, end_date };
 }
-function studyItemFields(b) {
+// id 只在修改时传：不传 total_episodes 表示不改，传了就按新的结束日期检查不能小于已学到的集数
+function studyItemFields(b, id) {
   const f = studyFields(b);
   const plan_id = Number(b.plan_id);
   if (!Number.isInteger(plan_id) || !db.prepare('SELECT 1 FROM study_plans WHERE id = ?').get(plan_id)) throw new HttpError(400, '大计划不存在');
-  return { ...f, plan_id, note: String(b.note ?? '').trim() };
+  let total_episodes = 0;
+  const cur = id == null ? null : studyItemRow(id);
+  if (b.total_episodes === undefined) total_episodes = cur ? cur.total_episodes : 0;
+  else {
+    total_episodes = b.total_episodes;
+    if (typeof total_episodes !== 'number' || !Number.isInteger(total_episodes) || total_episodes < 0 || total_episodes > 9999) throw new HttpError(400, '总集数应为 0 到 9999 的整数');
+    if (cur && total_episodes > 0) {
+      const m = study.maxEpisode(progressRecords([cur.id]).get(cur.id), f.end_date);
+      if (m > total_episodes) throw new HttpError(400, `总集数不能小于已经学到的第 ${m} 集`);
+    }
+  }
+  return { ...f, plan_id, note: String(b.note ?? '').trim(), total_episodes };
 }
 const studyPlanRow = id => db.prepare('SELECT id, member_id, name, start_date, end_date FROM study_plans WHERE id = ?').get(id);
 // 成员 id：必须是存在的成员，否则 400
@@ -950,11 +974,17 @@ route('PUT', /^\/api\/study\/members\/(\d+)$/, async (req, res, [id]) => {
   db.prepare('UPDATE study_members SET name = ? WHERE id = ?').run(name, id);
   json(res, 200, { id: Number(id), name });
 });
-const studyItemRow = id => db.prepare('SELECT id, plan_id, name, note, start_date, end_date FROM study_items WHERE id = ?').get(id);
+const studyItemRow = id => db.prepare('SELECT id, plan_id, name, note, start_date, end_date, total_episodes FROM study_items WHERE id = ?').get(id);
 function checkedByItem(ids) {
   const map = new Map(ids.map(id => [id, []]));
   if (!ids.length) return map;
   for (const c of db.prepare(`SELECT item_id, date FROM study_checks WHERE item_id IN (${ids.map(() => '?').join(',')}) ORDER BY date`).all(...ids)) map.get(c.item_id).push(c.date);
+  return map;
+}
+function progressRecords(ids) {
+  const map = new Map(ids.map(id => [id, []]));
+  if (!ids.length) return map;
+  for (const c of db.prepare(`SELECT item_id, date, episode FROM study_progress WHERE item_id IN (${ids.map(() => '?').join(',')}) ORDER BY date`).all(...ids)) map.get(c.item_id).push({ date: c.date, episode: c.episode });
   return map;
 }
 
@@ -989,20 +1019,24 @@ route('GET', /^\/api\/study\/items$/, (req, res, _m, url) => {
   if (plan !== null && !/^\d+$/.test(plan)) throw new HttpError(400, 'plan 参数无效');
   const member = optMember(url);
   const planId = plan === null ? null : Number(plan);
-  const rows = db.prepare('SELECT i.id, i.plan_id, i.name, i.note, i.start_date, i.end_date FROM study_items i JOIN study_plans p ON p.id = i.plan_id WHERE (? IS NULL OR i.plan_id = ?) AND (? IS NULL OR p.member_id = ?) ORDER BY i.start_date, i.id')
+  const rows = db.prepare('SELECT i.id, i.plan_id, i.name, i.note, i.start_date, i.end_date, i.total_episodes FROM study_items i JOIN study_plans p ON p.id = i.plan_id WHERE (? IS NULL OR i.plan_id = ?) AND (? IS NULL OR p.member_id = ?) ORDER BY i.start_date, i.id')
     .all(planId, planId, member, member);
   const checked = checkedByItem(rows.map(r => r.id));
-  json(res, 200, rows.map(r => ({ ...r, checked: checked.get(r.id) })));
+  const recs = progressRecords(rows.filter(r => r.total_episodes > 0).map(r => r.id));
+  json(res, 200, rows.map(r => ({
+    ...r, checked: checked.get(r.id),
+    episode: r.total_episodes > 0 ? study.episodeAsOf(recs.get(r.id), r.end_date, r.end_date) : 0,
+  })));
 });
 route('POST', /^\/api\/study\/items$/, async (req, res) => {
   const f = studyItemFields(await readJson(req));
-  const id = db.prepare('INSERT INTO study_items(plan_id, name, start_date, end_date, note) VALUES(?, ?, ?, ?, ?)').run(f.plan_id, f.name, f.start_date, f.end_date, f.note).lastInsertRowid;
+  const id = db.prepare('INSERT INTO study_items(plan_id, name, start_date, end_date, note, total_episodes) VALUES(?, ?, ?, ?, ?, ?)').run(f.plan_id, f.name, f.start_date, f.end_date, f.note, f.total_episodes).lastInsertRowid;
   json(res, 200, studyItemRow(id));
 });
 route('PUT', /^\/api\/study\/items\/(\d+)$/, async (req, res, [id]) => {
-  const f = studyItemFields(await readJson(req));
+  const f = studyItemFields(await readJson(req), Number(id));
   if (!studyItemRow(id)) throw new HttpError(404, '学习项不存在');
-  db.prepare('UPDATE study_items SET plan_id = ?, name = ?, start_date = ?, end_date = ?, note = ? WHERE id = ?').run(f.plan_id, f.name, f.start_date, f.end_date, f.note, id);
+  db.prepare('UPDATE study_items SET plan_id = ?, name = ?, start_date = ?, end_date = ?, note = ?, total_episodes = ? WHERE id = ?').run(f.plan_id, f.name, f.start_date, f.end_date, f.note, f.total_episodes, id);
   json(res, 200, studyItemRow(id));  // 不动勾选：范围外的旧勾选保留，只是不计入进度
 });
 route('DELETE', /^\/api\/study\/items\/(\d+)$/, (req, res, [id]) => {
@@ -1011,20 +1045,27 @@ route('DELETE', /^\/api\/study\/items\/(\d+)$/, (req, res, [id]) => {
   json(res, 200, { ok: true });
 });
 
+// 某一天的集数信息（episodeInfo 的结果，prev 对外叫 prev_episode）；p 是 study.progress 的结果
+function episodeFields(item, records, date, p) {
+  const { prev, ...info } = study.episodeInfo({ total: item.total_episodes, records, date, end: item.end_date, dayIndex: p.dayIndex, totalDays: p.total });
+  return { ...info, prev_episode: prev };
+}
 // 某一天要学的 + 即将开始的
 route('GET', /^\/api\/study\/day$/, (req, res, _m, url) => {
   const date = studyDate(url.searchParams.get('date'));
   const member = studyMemberId(url.searchParams.get('member'));
   const today = localDate();
-  const rows = db.prepare('SELECT i.id, i.plan_id, p.name AS plan_name, i.name, i.note, i.start_date, i.end_date FROM study_items i JOIN study_plans p ON p.id = i.plan_id WHERE p.member_id = ? ORDER BY i.end_date, i.id').all(member);
+  const rows = db.prepare('SELECT i.id, i.plan_id, p.name AS plan_name, i.name, i.note, i.start_date, i.end_date, i.total_episodes FROM study_items i JOIN study_plans p ON p.id = i.plan_id WHERE p.member_id = ? ORDER BY i.end_date, i.id').all(member);
   const today_items = study.itemsOnDate(rows, date);
   const later = study.upcoming(rows, date, 3);
   const checked = checkedByItem(today_items.map(r => r.id));
+  const recs = progressRecords(today_items.filter(r => r.total_episodes > 0).map(r => r.id));
   json(res, 200, {
     date,
     items: today_items.map(r => {
       const dates = checked.get(r.id);
-      return { ...r, checked: dates.includes(date), ...study.progress(r, dates, date, today) };
+      const p = study.progress(r, dates, date, today);
+      return { ...r, checked: dates.includes(date), ...p, ...(r.total_episodes > 0 ? episodeFields(r, recs.get(r.id), date, p) : {}) };
     }),
     upcoming: later.map(({ id, plan_id, plan_name, name, start_date, end_date }) => ({ id, plan_id, plan_name, name, start_date, end_date })),
   });
@@ -1034,18 +1075,31 @@ route('GET', /^\/api\/study\/month$/, (req, res, _m, url) => {
   const month = url.searchParams.get('month') || '';
   const member = studyMemberId(url.searchParams.get('member'));
   let layout;
-  const rows = db.prepare('SELECT i.id, i.plan_id, p.name AS plan_name, i.name, i.start_date, i.end_date FROM study_items i JOIN study_plans p ON p.id = i.plan_id WHERE p.member_id = ? ORDER BY i.start_date, i.id').all(member);
+  const rows = db.prepare('SELECT i.id, i.plan_id, p.name AS plan_name, i.name, i.start_date, i.end_date, i.total_episodes FROM study_items i JOIN study_plans p ON p.id = i.plan_id WHERE p.member_id = ? ORDER BY i.start_date, i.id').all(member);
   try { layout = study.monthLayout(rows, month); } catch (e) { throw new HttpError(400, e.message); }
   const [y, mo] = month.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const monthEnd = `${month}-${String(daysInMonth).padStart(2, '0')}`;
   const byId = new Map(rows.map(r => [r.id, r]));
   const checked = checkedByItem(layout.map(l => l.id));
+  const recs = progressRecords(layout.filter(l => byId.get(l.id).total_episodes > 0).map(l => l.id));
   json(res, 200, {
     month,
-    daysInMonth: new Date(Date.UTC(y, mo, 0)).getUTCDate(),
-    items: layout.map(l => ({
-      ...byId.get(l.id), days: l.days,
-      checked: checked.get(l.id).filter(d => d.startsWith(month + '-')).map(d => Number(d.slice(8))).filter(d => l.days.includes(d)),
-    })),
+    daysInMonth,
+    items: layout.map(l => {
+      const it = byId.get(l.id);
+      const extra = {};
+      if (it.total_episodes > 0) {
+        const r = recs.get(it.id);
+        extra.episode = study.episodeAsOf(r, monthEnd, it.end_date);
+        extra.percent = Math.min(100, Math.round(extra.episode * 100 / it.total_episodes));
+        extra.month_gain = study.monthGain(r, month, it.end_date);
+      }
+      return {
+        ...it, days: l.days, ...extra,
+        checked: checked.get(l.id).filter(d => d.startsWith(month + '-')).map(d => Number(d.slice(8))).filter(d => l.days.includes(d)),
+      };
+    }),
   });
 });
 route('PUT', /^\/api\/study\/check$/, async (req, res) => {
@@ -1059,6 +1113,26 @@ route('PUT', /^\/api\/study\/check$/, async (req, res) => {
   if (checked) db.prepare('INSERT OR IGNORE INTO study_checks(item_id, date) VALUES(?, ?)').run(item.id, date);
   else db.prepare('DELETE FROM study_checks WHERE item_id = ? AND date = ?').run(item.id, date);
   json(res, 200, { item_id: item.id, date, checked });
+});
+// 记录某天「学到第几集」；episode 为 null 表示删除这一天的记录
+route('PUT', /^\/api\/study\/progress$/, async (req, res) => {
+  const b = (await readJson(req)) || {};
+  const item = Number.isInteger(b.item_id) ? studyItemRow(b.item_id) : null;
+  if (!item) throw new HttpError(404, '学习项不存在');
+  if (item.total_episodes === 0) throw new HttpError(400, '这个学习项没有设置总集数');
+  const date = studyDate(b.date);
+  if (date < item.start_date || date > item.end_date) throw new HttpError(400, '这一天不在该学习项的日期范围内');
+  const e = b.episode;
+  if (e !== null && !(typeof e === 'number' && Number.isInteger(e) && e >= 0 && e <= item.total_episodes)) throw new HttpError(400, `集数应为 0 到 ${item.total_episodes} 的整数`);
+  const prevOf = () => study.episodeInfo({ total: item.total_episodes, records: progressRecords([item.id]).get(item.id), date, end: item.end_date, dayIndex: null, totalDays: 1 }).prev;
+  const before = e === null ? 0 : prevOf();
+  if (e === null) db.prepare('DELETE FROM study_progress WHERE item_id = ? AND date = ?').run(item.id, date);
+  else db.prepare('INSERT OR REPLACE INTO study_progress(item_id, date, episode) VALUES(?, ?, ?)').run(item.id, date, e);
+  // 自动打勾：比这一天之前的最后一条记录多才打勾；删除、改小、相同都不动打勾
+  if (e !== null && e > before) db.prepare('INSERT OR IGNORE INTO study_checks(item_id, date) VALUES(?, ?)').run(item.id, date);
+  const dates = checkedByItem([item.id]).get(item.id);
+  const p = study.progress(item, dates, date, localDate());
+  json(res, 200, { item_id: item.id, date, checked: dates.includes(date), done: p.done, missed: p.missed, ...episodeFields(item, progressRecords([item.id]).get(item.id), date, p) });
 });
 
 // 买回来了：数量补到最低库存（或指定数量）

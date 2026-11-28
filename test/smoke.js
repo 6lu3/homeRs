@@ -389,6 +389,122 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
     assert(r.status === 404, '学习计划：删除不存在的大计划返回 404');
   }
 
+  // 学习项的集数进度（用 2033 年的日期）
+  {
+    r = await call('GET', '/api/study/members');
+    const mem = r.body[0];
+    r = await json('POST', '/api/study/plans', { name: '冒烟集数计划', member_id: mem.id, start_date: '2033-01-01', end_date: '2033-12-31' });
+    assert(r.status === 200, '学习集数：建大计划');
+    const ep = r.body;
+    const base = { plan_id: ep.id, name: '冒烟集数项', start_date: '2033-03-01', end_date: '2033-03-10' };
+    const day = async d => (await call('GET', `/api/study/day?date=${d}&member=${mem.id}`)).body.items.find(x => x.id === on.id);
+    const prog = (d, e, id) => json('PUT', '/api/study/progress', { item_id: id ?? on.id, date: d, episode: e });
+    const putItem = (o, id) => json('PUT', `/api/study/items/${id ?? on.id}`, { ...base, total_episodes: 30, ...o });
+    const itemsEp = async () => (await call('GET', `/api/study/items?plan=${ep.id}`)).body.find(x => x.id === on.id);
+    let on;
+    try {
+      // 总集数校验
+      for (const bad of ['30', 1.5, -1, 10000]) {
+        r = await json('POST', '/api/study/items', { ...base, total_episodes: bad });
+        assert(r.status === 400 && r.body.error === '总集数应为 0 到 9999 的整数', `学习集数：总集数 ${JSON.stringify(bad)} 被拒绝`);
+      }
+      r = await json('POST', '/api/study/items', base);
+      assert(r.status === 200 && r.body.total_episodes === 0, '学习集数：不传总集数则为 0（未启用）');
+      const off = r.body;
+      r = await json('POST', '/api/study/items', { ...base, total_episodes: 30 });
+      assert(r.status === 200 && r.body.total_episodes === 30, '学习集数：传 30 创建成功');
+      on = r.body;
+      r = await json('PUT', `/api/study/items/${on.id}`, base);
+      assert(r.status === 200 && r.body.total_episodes === 30, '学习集数：PUT 不传总集数则不改');
+      r = await json('PUT', `/api/study/items/${off.id}`, { ...base, total_episodes: 0 });
+      assert(r.status === 200 && r.body.total_episodes === 0, '学习集数：PUT 传 0 成功');
+
+      // 未启用的项
+      r = await call('GET', `/api/study/day?date=2033-03-03&member=${mem.id}`);
+      const offRow = r.body.items.find(x => x.id === off.id);
+      assert(offRow && offRow.total_episodes === 0 && !('episode' in offRow), '学习集数：未启用的项带 total_episodes=0 且没有 episode 字段');
+      r = await prog('2033-03-03', 1, off.id);
+      assert(r.status === 400 && r.body.error === '这个学习项没有设置总集数', '学习集数：未启用的项不能记集数');
+
+      // progress 校验
+      r = await prog('2033-03-03', 1, 999999999);
+      assert(r.status === 404 && r.body.error === '学习项不存在', '学习集数：不存在的项 404');
+      r = await prog('2033-03-03', 1, '1');
+      assert(r.status === 404, '学习集数：item_id 为字符串 404');
+      r = await prog('2033-02-30', 1);
+      assert(r.status === 400, '学习集数：非法日期 400');
+      r = await prog('2033-03-11', 1);
+      assert(r.status === 400 && r.body.error === '这一天不在该学习项的日期范围内', '学习集数：范围外日期 400');
+      for (const bad of [31, -1, 1.5, '5']) {
+        r = await prog('2033-03-03', bad);
+        assert(r.status === 400 && r.body.error === '集数应为 0 到 30 的整数', `学习集数：集数 ${JSON.stringify(bad)} 被拒绝`);
+      }
+
+      // 记录与自动打勾
+      r = await prog('2033-03-03', 5);
+      const b = r.body;
+      assert(r.status === 200 && b.checked === true && b.prev_episode === 0 && b.gain === 5 && b.percent === 17 && b.expected === 9 && b.diff === -4 && b.recorded === true && b.finished === false, '学习集数：记 5 集，自动打勾并返回各字段');
+      let d = await day('2033-03-03');
+      assert(d.episode === 5 && d.gain === 5 && d.expected === 9 && d.diff === -4 && d.checked === true, '学习集数：day 与 progress 返回一致');
+
+      // 沿用与增量
+      d = await day('2033-03-04');
+      assert(d.episode === 5 && d.recorded === false && d.gain === 0 && d.prev_episode === 5, '学习集数：没有记录的日子沿用前一次');
+      r = await prog('2033-03-04', 8);
+      assert(r.body.gain === 3, '学习集数：当天记 8，增量 3');
+      r = await prog('2033-03-04', 7);
+      assert(r.body.gain === 2 && r.body.checked === true, '学习集数：改成 7，增量 2，仍然打勾');
+
+      // 自动打勾的边界
+      r = await prog('2033-03-05', 7);
+      assert(r.status === 200 && r.body.checked === false, '学习集数：和前一次相同不打勾');
+      r = await prog('2033-03-05', 9);
+      assert(r.body.checked === true, '学习集数：比前一次多则打勾');
+      await json('PUT', '/api/study/check', { item_id: on.id, date: '2033-03-05', checked: false });
+      d = await day('2033-03-05');
+      assert(d.checked === false && d.episode === 9, '学习集数：取消打勾不删集数');
+      await json('PUT', '/api/study/check', { item_id: on.id, date: '2033-03-05', checked: true });
+      r = await prog('2033-03-05', null);
+      assert(r.status === 200 && r.body.recorded === false && r.body.checked === true, '学习集数：删除记录不动打勾');
+      d = await day('2033-03-05');
+      assert(d.episode === 7 && d.checked === true, '学习集数：删除后沿用前一次的值');
+
+      // items 与 month
+      r = await itemsEp();
+      assert(r.total_episodes === 30 && r.episode === 7, '学习集数：items 带 total_episodes 和 episode');
+      r = await call('GET', `/api/study/month?month=2033-03&member=${mem.id}`);
+      const mo = r.body.items.find(x => x.id === on.id);
+      assert(mo && mo.episode === 7 && mo.percent === 23 && mo.month_gain === 7, '学习集数：month 带 episode / percent / month_gain');
+      r = await call('GET', `/api/study/month?month=2033-04&member=${mem.id}`);
+      assert(!r.body.items.some(x => x.id === on.id), '学习集数：与该月无交集的项不在 month 里');
+
+      // 缩短结束日期后，晚于结束日期的记录不计入
+      r = await putItem({ end_date: '2033-03-03' });
+      assert(r.status === 200, '学习集数：缩短结束日期');
+      assert((await itemsEp()).episode === 5, '学习集数：晚于结束日期的记录不计入 items');
+      r = await putItem({ end_date: '2033-03-03', total_episodes: 4 });
+      assert(r.status === 400 && r.body.error === '总集数不能小于已经学到的第 5 集', '学习集数：总集数不能小于已学到的集数');
+      r = await putItem({ end_date: '2033-03-03', total_episodes: 6 });
+      assert(r.status === 200, '学习集数：总集数改成 6 成功（晚于结束日期的记录不挡路）');
+      r = await putItem({});
+      assert(r.status === 200 && (await itemsEp()).episode === 7, '学习集数：日期改回后记录又被计入');
+      r = await putItem({ end_date: '2033-03-03', total_episodes: 4 });
+      assert(r.status === 400, '学习集数：同一次修改里缩短日期并改小总集数，下限按新日期检查');
+
+      // 关闭与重新开启
+      r = await putItem({ total_episodes: 0 });
+      assert(r.status === 200, '学习集数：关闭总集数');
+      d = await day('2033-03-03');
+      assert(d.total_episodes === 0 && !('episode' in d), '学习集数：关闭后 day 里没有 episode 字段');
+      r = await putItem({});
+      assert(r.status === 200 && (await itemsEp()).episode === 7, '学习集数：重新开启后记录还在');
+    } finally {
+      await call('DELETE', `/api/study/plans/${ep.id}`);
+    }
+    r = await prog('2033-03-03', 1);
+    assert(r.status === 404 && r.body.error === '学习项不存在', '学习集数：删除大计划后记录一起消失');
+  }
+
   // 每周工作记录（用 2032 年的日期，避免撞到真实数据）。
   // 不允许删除人员，所以这里复用一个名为「冒烟人员」的人员（没有才添加），建议只在临时数据目录上跑冒烟测试。
   // 「最多 10 个人员」有意不在冒烟里测：人员不能删除，测了会在真实库里留下 10 个人，由人工验收覆盖

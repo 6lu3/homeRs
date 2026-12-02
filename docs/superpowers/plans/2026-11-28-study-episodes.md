@@ -18,6 +18,8 @@
 
 验证：21 组离线测试全部通过；内存 SQLite 直接调用真实路由的 52 条断言及级联删除通过；今天页保存流程的离线行为验证和审查回归通过；所有修改的 JavaScript 语法及差异检查通过。未启动测试服务或浏览器，未运行完整 `smoke.js`；手机布局、读屏和减少动效保留在验收清单中待人工确认。
 
+独立复审补充（2026-12-02）：修复进度条没有无障碍名称的问题，今天页和月视图用 `labelledBy` 关联各自学习项标题；组件缺省提供固定名称，关联 ID 仅允许字母、数字、下划线与连字符且必须以字母开头。新增两组组件回归先失败后通过。复审确认应用内切换可等待串行保存；直接关闭或刷新浏览器时，尚未发出的排队修改仍可能丢失，不承诺离线持久化。
+
 ## Global Constraints
 
 - 零第三方依赖；错误统一 `{error: "中文提示"}` + `HttpError`；日期一律 `YYYY-MM-DD`。
@@ -26,7 +28,7 @@
 - 旧库升级靠 `PRAGMA table_info` + `ALTER TABLE ADD COLUMN`，新表用 `CREATE TABLE IF NOT EXISTS`（与 `study_plans.member_id` 的写法一致）；已有学习项的行为不变。
 - 不启动测试服务器或浏览器；冒烟测试只写不跑；前端只做 `node --check`；每个任务结束前对改动过的 JS 文件跑 `node --check`。视觉效果由用户在手机上确认。
 - 浏览器端纯函数放 UMD 模块（沿用 `public/menu-cal.js` 的写法：`(function (root) {...})(typeof window !== 'undefined' ? window : globalThis)`，`module.exports` / `root.X` 二选一）。
-- 来自用户的文字（名称、备注）进 `innerHTML` 前必须 `esc()`；进度条 HTML 里只允许出现数字。
+- 来自用户的文字（名称、备注）进 `innerHTML` 前必须 `esc()`；进度数值只输出数字，进度条可选的标题关联 ID 必须通过安全字符检查。
 - 新增 CSS 类名用 `sbar-` / `sd-ep-` 前缀，不要和现有的 `study-tab`、`wk-*` 等重名。
 
 ## Review Focus
@@ -81,9 +83,9 @@ git commit -m "feat(study): 集数进度的纯逻辑（到某天学到第几集�
 
 **Interfaces:**
 - Produces：UMD 模块，浏览器里是 `window.StudyBar`，Node 里 `require('../public/study-bar')`，导出 `{ render }`：
-  - `render({ episode, total, expected }): string` — `total` 不是正整数 ⇒ 返回 `''`。数值一律先 `Number()`，`NaN` 当 0。`episode` 夹到 `[0, total]`；`expected` 为 `null` / `undefined` / 非数字时不画标记，否则也夹到 `[0, total]`。输出：
+  - `render({ episode, total, expected, labelledBy? }): string` — `total` 不是正整数 ⇒ 返回 `''`。数值一律先 `Number()`，`NaN` 当 0。`episode` 夹到 `[0, total]`；`expected` 为 `null` / `undefined` / 非数字时不画标记，否则也夹到 `[0, total]`。`labelledBy` 为安全的元素 ID 时提供 `aria-labelledby`，否则提供固定的 `aria-label="学习集数进度"`。输出：
     `<div class="sbar{ done}" role="progressbar" aria-valuemin="0" aria-valuemax="{total}" aria-valuenow="{episode}" aria-valuetext="…"><div class="sbar-fill" style="width:{P}%"></div>{marker}</div>`，其中 `done` 类在 `episode >= total` 时出现；`P = Math.round(episode / total * 1000) / 10`（保留一位小数的百分比，即 `12/30` ⇒ `40`）；标记是 `<div class="sbar-marker" style="left:{Q}%"></div>`，`Q` 同样算法；`aria-valuetext` 形如 `第 12 集，共 30 集，进度 40%`，有 `expected` 时追加 `，按计划应到第 9 集，超前 3 集`（`episode - expected` 为正）/ `，落后 3 集`（负）/ `，刚好`（零）。其中进度百分比与 `episodeInfo.percent` 同算法：`Math.min(100, Math.round(episode * 100 / total))`。
-  - 输出里**只有数字和固定中文**，不含任何传入的字符串内容。
+  - 数值和提示仅含数字与固定中文；`labelledBy` 只接受以字母开头、由字母数字下划线连字符组成的元素 ID，不接受用户标题或 HTML。
 
 - [ ] **Step 1: 写失败的测试**（`check` 风格）。用例与断言：`render({episode:12,total:30,expected:9})` 含 `role="progressbar"`、`aria-valuemin="0"`、`aria-valuemax="30"`、`aria-valuenow="12"`、`width:40%`、`left:30%`、`aria-valuetext="第 12 集，共 30 集，进度 40%，按计划应到第 9 集，超前 3 集"`，且不含 `done` 类；落后 / 刚好的文案各一条；`expected` 缺省 / `null` ⇒ 没有 `sbar-marker`，`aria-valuetext` 不含「按计划」；夹取：`episode:40,total:30` ⇒ `width:100%`、`aria-valuenow="30"`、带 `done` 类；`episode:-5` ⇒ `width:0%`；`expected:99` ⇒ `left:100%`、`expected:-3` ⇒ `left:0%`；`episode:'abc'` ⇒ 当 0；`total` 为 `0`、`-1`、`1.5`、`'x'` ⇒ `''`；**注入**：`episode:'<img src=x onerror=alert(1)>'` 之类传入字符串时输出里没有 `<img`、`onerror`（因为被 `Number()` 成了 `NaN` ⇒ 0）；`episode == total` ⇒ 带 `done` 类；一位小数：`episode:1,total:3` ⇒ `width:33.3%`。
 - [ ] **Step 2: 运行确认失败** — Run: `node test/study-bar.test.js`；Expected: `Cannot find module`。

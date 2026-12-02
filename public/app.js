@@ -1017,7 +1017,7 @@
       <button type="button" class="sd-ep-btn" data-step="1" aria-label="增加一集">＋</button>
     </div>` : '';
     return `<div class="sd-ep">
-      <div class="sd-ep-bar">${StudyBar.render({ episode: it.episode, total: it.total_episodes, expected: it.expected })}</div>
+      <div class="sd-ep-bar">${StudyBar.render({ episode: it.episode, total: it.total_episodes, expected: it.expected, labelledBy: 'sd-ep-name-' + it.id })}</div>
       <div class="sd-meta"><span class="sd-ep-summary">${it.episode} / ${it.total_episodes} 集 · ${it.percent}%</span> <span class="sd-ep-finished${it.finished ? '' : ' hidden'}">已学完</span></div>
       <div class="sd-meta sd-ep-status">${episodeStatus(it, date)}</div>
       <div class="sd-meta sd-ep-pace${it.diff > 0 ? ' sd-ep-ahead' : it.diff < 0 ? ' sd-ep-behind' : ''}">${episodePace(it, date)}</div>
@@ -1034,7 +1034,7 @@
     $('[data-role="day-meta"]', row).innerHTML = studyDayMeta(it);
     $('[data-role="day-plan"]', row).innerHTML = studyDayPlan(it);
     if (!(it.total_episodes > 0)) return;
-    $('.sd-ep-bar', row).innerHTML = StudyBar.render({ episode: it.episode, total: it.total_episodes, expected: it.expected });
+    $('.sd-ep-bar', row).innerHTML = StudyBar.render({ episode: it.episode, total: it.total_episodes, expected: it.expected, labelledBy: 'sd-ep-name-' + it.id });
     $('.sd-ep-summary', row).textContent = `${it.episode} / ${it.total_episodes} 集 · ${it.percent}%`;
     $('.sd-ep-finished', row).classList.toggle('hidden', !it.finished);
     $('.sd-ep-status', row).textContent = episodeStatus(it, date);
@@ -1049,7 +1049,7 @@
       <div class="sd-row${it.checked ? ' done' : ''}" data-id="${it.id}" data-date="${esc(d.date)}" data-member="${study.member}">
         <button type="button" class="sd-check" data-id="${it.id}" data-date="${esc(d.date)}" data-checked="${it.checked ? 1 : 0}" aria-label="${it.checked ? '取消完成' : '标记学完'}：${esc(it.name)}">${it.checked ? '✓' : ''}</button>
         <div class="sd-main">
-          <div class="sd-name">${esc(it.name)}</div>
+          <div class="sd-name" id="sd-ep-name-${it.id}">${esc(it.name)}</div>
           <div class="sd-meta" data-role="day-meta">${studyDayMeta(it)}</div>
           ${renderStudyEpisode(it, d.date)}
           ${it.note ? `<div class="sd-note">${esc(it.note)}</div>` : ''}
@@ -1138,8 +1138,8 @@
       for (let i = 1; i <= d.daysInMonth; i++) cells += `<span class="sm-cell${on.has(i) ? ' on' : ''}${done.has(i) ? ' done' : ''}${i === todayDay ? ' today' : ''}" title="${i}日">${i}</span>`;
       const gainText = it.month_gain > 0 ? `本月学了 ${it.month_gain} 集` : it.month_gain < 0 ? `本月进度调回了 ${-it.month_gain} 集` : '本月没有新进度';
       const bar = it.total_episodes > 0
-        ? `<div class="sm-ep">${StudyBar.render({ episode: it.episode, total: it.total_episodes })}<div class="sd-meta">${Number(it.episode)} / ${Number(it.total_episodes)} 集 · ${gainText}</div></div>` : '';
-      return `<div class="sm-item"><div class="sm-title"><b>${esc(it.name)}</b><span class="meta">${esc(it.plan_name)} · ${esc(rangeText(it.start_date, it.end_date))}</span></div>${bar}<div class="sm-grid">${cells}</div></div>`;
+        ? `<div class="sm-ep">${StudyBar.render({ episode: it.episode, total: it.total_episodes, labelledBy: 'sm-ep-name-' + it.id })}<div class="sd-meta">${Number(it.episode)} / ${Number(it.total_episodes)} 集 · ${gainText}</div></div>` : '';
+      return `<div class="sm-item"><div class="sm-title"><b id="sm-ep-name-${it.id}">${esc(it.name)}</b><span class="meta">${esc(it.plan_name)} · ${esc(rangeText(it.start_date, it.end_date))}</span></div>${bar}<div class="sm-grid">${cells}</div></div>`;
     }).join('') : '<p class="muted sd-empty">这个月没有安排。</p>';
   }
   $('#sm-prev').addEventListener('click', () => loadStudyMonth(addMonths(study.month, -1)));

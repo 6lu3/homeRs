@@ -48,5 +48,21 @@ check('传入字符串不会进入输出', () => {
   lacks(h, '<img'); lacks(h, 'onerror'); lacks(h, '<script');
 });
 
+check('进度条有名称，可关联所属学习项标题', () => {
+  has(render({ episode: 12, total: 30 }), 'aria-label="学习集数进度"');
+  const h = render({ episode: 12, total: 30, labelledBy: 'sd-ep-name-7' });
+  has(h, 'aria-labelledby="sd-ep-name-7"');
+  lacks(h, 'aria-label=');
+  has(render({ episode: 12, total: 30, labelledBy: 'sm-ep-name-7' }), 'aria-labelledby="sm-ep-name-7"');
+});
+
+check('无效标题标识不能注入属性，并保留默认名称', () => {
+  for (const labelledBy of ['x" onmouseover="alert(1)', '<img>', '', 7, null]) {
+    const h = render({ episode: 12, total: 30, labelledBy });
+    has(h, 'aria-label="学习集数进度"');
+    lacks(h, 'aria-labelledby='); lacks(h, 'onmouseover'); lacks(h, '<img');
+  }
+});
+
 console.log(`\n${pass} 通过，${fail} 失败`);
 if (fail) process.exit(1);

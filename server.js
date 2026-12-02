@@ -935,7 +935,7 @@ function studyFields(b) {
   if (end_date < start_date) throw new HttpError(400, '结束日期不能早于开始日期');
   return { name, start_date, end_date };
 }
-// id 只在修改时传：不传 total_episodes 表示不改，传了就按新的结束日期检查不能小于已学到的集数
+// id 只在修改时传：不传 total_episodes 表示不改；最终总集数按新的结束日期检查下限
 function studyItemFields(b, id) {
   const f = studyFields(b);
   const plan_id = Number(b.plan_id);
@@ -946,10 +946,10 @@ function studyItemFields(b, id) {
   else {
     total_episodes = b.total_episodes;
     if (typeof total_episodes !== 'number' || !Number.isInteger(total_episodes) || total_episodes < 0 || total_episodes > 9999) throw new HttpError(400, '总集数应为 0 到 9999 的整数');
-    if (cur && total_episodes > 0) {
-      const m = study.maxEpisode(progressRecords([cur.id]).get(cur.id), f.end_date);
-      if (m > total_episodes) throw new HttpError(400, `总集数不能小于已经学到的第 ${m} 集`);
-    }
+  }
+  if (cur && total_episodes > 0) {
+    const m = study.maxEpisode(progressRecords([cur.id]).get(cur.id), f.end_date);
+    if (m > total_episodes) throw new HttpError(400, `总集数不能小于已经学到的第 ${m} 集`);
   }
   return { ...f, plan_id, note: String(b.note ?? '').trim(), total_episodes };
 }

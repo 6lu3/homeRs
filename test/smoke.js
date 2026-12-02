@@ -460,6 +460,9 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       assert(r.status === 200 && r.body.checked === false, '学习集数：和前一次相同不打勾');
       r = await prog('2033-03-05', 9);
       assert(r.body.checked === true, '学习集数：比前一次多则打勾');
+      r = await prog('2033-03-05', 6);
+      assert(r.body.gain === -1 && r.body.checked === true, '学习集数：改到比前一次少也不取消已有打勾');
+      await prog('2033-03-05', 9);
       await json('PUT', '/api/study/check', { item_id: on.id, date: '2033-03-05', checked: false });
       d = await day('2033-03-05');
       assert(d.checked === false && d.episode === 9, '学习集数：取消打勾不删集数');
@@ -482,10 +485,18 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       r = await putItem({ end_date: '2033-03-03' });
       assert(r.status === 200, '学习集数：缩短结束日期');
       assert((await itemsEp()).episode === 5, '学习集数：晚于结束日期的记录不计入 items');
+      d = await day('2033-03-03');
+      assert(d.episode === 5 && d.prev_episode === 0, '学习集数：缩短结束日期后 day 只计入结束日期前的记录');
+      r = await call('GET', `/api/study/month?month=2033-03&member=${mem.id}`);
+      const shortMonth = r.body.items.find(x => x.id === on.id);
+      assert(shortMonth.episode === 5 && shortMonth.month_gain === 5, '学习集数：晚于结束日期的记录不计入 month');
       r = await putItem({ end_date: '2033-03-03', total_episodes: 4 });
       assert(r.status === 400 && r.body.error === '总集数不能小于已经学到的第 5 集', '学习集数：总集数不能小于已学到的集数');
       r = await putItem({ end_date: '2033-03-03', total_episodes: 6 });
       assert(r.status === 200, '学习集数：总集数改成 6 成功（晚于结束日期的记录不挡路）');
+      r = await json('PUT', `/api/study/items/${on.id}`, base);
+      assert(r.status === 400 && r.body.error === '总集数不能小于已经学到的第 7 集', '学习集数：只延长结束日期也检查原总集数下限');
+      assert((await itemsEp()).end_date === '2033-03-03', '学习集数：延长结束日期被拒绝后原日期不变');
       r = await putItem({});
       assert(r.status === 200 && (await itemsEp()).episode === 7, '学习集数：日期改回后记录又被计入');
       r = await putItem({ end_date: '2033-03-03', total_episodes: 4 });
@@ -498,6 +509,18 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       assert(d.total_episodes === 0 && !('episode' in d), '学习集数：关闭后 day 里没有 episode 字段');
       r = await putItem({});
       assert(r.status === 200 && (await itemsEp()).episode === 7, '学习集数：重新开启后记录还在');
+
+      // 把开始日期改晚不会丢掉真实的历史进度，但范围外的打勾不计入天数
+      r = await putItem({ start_date: '2033-03-04' });
+      assert(r.status === 200, '学习集数：开始日期可以改晚');
+      d = await day('2033-03-04');
+      assert(d.episode === 7 && d.prev_episode === 5 && d.gain === 2, '学习集数：早于新开始日期的记录仍计入 day');
+      assert((await itemsEp()).episode === 7, '学习集数：早于新开始日期的记录仍计入 items');
+      r = await call('GET', `/api/study/month?month=2033-03&member=${mem.id}`);
+      const movedMonth = r.body.items.find(x => x.id === on.id);
+      assert(movedMonth.episode === 7 && movedMonth.month_gain === 7, '学习集数：早于新开始日期的记录仍计入 month');
+      r = await putItem({ start_date: '2033-03-04', total_episodes: 4 });
+      assert(r.status === 400 && r.body.error === '总集数不能小于已经学到的第 7 集', '学习集数：开始日期改晚不会绕过总集数下限');
     } finally {
       await call('DELETE', `/api/study/plans/${ep.id}`);
     }

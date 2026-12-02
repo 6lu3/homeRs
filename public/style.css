@@ -678,6 +678,30 @@ label { display: block; margin-bottom: 12px; font-size: 14px; color: var(--muted
 .sd-meta { margin-top: 2px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .sd-note { margin-top: 2px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .sd-missed { margin-left: 4px; color: var(--warn); font-weight: 600; }
+/* 集数进度条：深色底、青蓝到紫的发光渐变、分段刻度、流光；标记线 = 按计划该到哪 */
+.sbar { position: relative; width: 100%; height: 14px; margin: 8px 0 6px; border-radius: 99px; background: #0d1626; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .6), 0 0 0 1px rgba(80, 120, 200, .25); }
+.sbar::before { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0, transparent calc(10% - 1px), rgba(255, 255, 255, .14) calc(10% - 1px), rgba(255, 255, 255, .14) 10%); }
+.sbar-fill { position: relative; height: 100%; max-width: 100%; border-radius: inherit; overflow: hidden; background: linear-gradient(90deg, #22d3ee, #6366f1 60%, #a855f7); box-shadow: 0 0 10px rgba(99, 102, 241, .75), 0 0 18px rgba(34, 211, 238, .35); transition: width .35s ease; }
+.sbar-fill::after { content: ""; position: absolute; top: 0; bottom: 0; width: 40%; left: -40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: sbar-sweep 2.5s linear infinite; }
+.sbar-marker { position: absolute; z-index: 3; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 2px; background: #fff; box-shadow: 0 0 6px 1px rgba(255, 255, 255, .85); }
+.sbar.done .sbar-fill { background: linear-gradient(90deg, #34d399, #22c55e); box-shadow: 0 0 10px rgba(34, 197, 94, .8), 0 0 18px rgba(52, 211, 153, .4); }
+@keyframes sbar-sweep { from { left: -40%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .sbar-fill { transition: none; }
+  .sbar-fill::after { animation: none; display: none; }
+}
+.sm-ep { margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.sm-ep .sbar { margin-top: 6px; }
+.sd-ep { margin: 10px 0 8px; min-width: 0; font-variant-numeric: tabular-nums; }
+.sd-ep-ahead { color: #15803d; }
+.sd-ep-behind { color: var(--warn); }
+.sd-ep-finished { display: inline-block; padding: 1px 6px; border-radius: 6px; background: #dcfce7; color: #166534; font-size: 11px; font-weight: 600; }
+.sd-ep-controls { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; }
+.sd-ep-btn { flex: 0 0 40px; width: 40px; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--field-bg); color: var(--text); font: inherit; font-size: 22px; cursor: pointer; touch-action: manipulation; }
+.sd-ep-btn:active { background: var(--primary-soft); }
+.sd-ep-input { flex: 0 1 4em; width: 4em; min-width: 0; height: 40px; padding: 4px; text-align: center; font: inherit; font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
+.sd-ep-input::-webkit-inner-spin-button, .sd-ep-input::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
 .sm-item { margin-bottom: 14px; padding: 12px 14px; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
 .sm-title { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
 .sm-title .meta { color: var(--muted); font-size: 12.5px; }

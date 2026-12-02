@@ -521,6 +521,7 @@
   // ---------- 视图切换 ----------
   $$('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
   function switchView(view) {
+    if (state.view === 'study') flushEpisodeSaves();
     state.view = view;
     $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
     const main = view === 'items';
@@ -814,6 +815,7 @@
 
   let studyEnterSeq = 0;
   async function enterStudy() {
+    flushEpisodeSaves();
     study.date = todayStr();   // 每次进入都回到今天：打开就能看到今天要学什么
     if (!study.month) study.month = monthOf(todayStr());
     const seq = ++studyEnterSeq;
@@ -854,6 +856,7 @@
     }
     const b = e.target.closest('.study-member');
     if (!b || Number(b.dataset.id) === study.member) return;
+    flushEpisodeSaves();
     study.member = Number(b.dataset.id);
     saveMember(study.member);
     study.openPlan = null;
@@ -866,6 +869,7 @@
   });
 
   function showStudyPane(p) {
+    flushEpisodeSaves();
     study.pane = p;
     $$('.study-tab').forEach(t => t.classList.toggle('active', t.dataset.pane === p));
     $$('.study-pane').forEach(el => el.classList.toggle('hidden', el.id !== 'study-' + p));
@@ -878,28 +882,178 @@
 
   // 今天
   async function loadStudyDay(date) {
+    const saves = flushEpisodeSaves();
     const seq = ++study.daySeq;
+    const member = study.member;
     study.date = date;
+    // 新日期加载时暂停旧列表的操作，避免回包重绘时丢掉刚输入的修改。
+    $('#sd-body').inert = true;
+    $('#sd-body').setAttribute('aria-busy', 'true');
     $('#sd-label').innerHTML = esc(dayLabel(date)) + (date === todayStr() ? ' <span class="badge menu-cur">今天</span>' : '');
     try {
-      const data = await api('/api/study/day?date=' + encodeURIComponent(date) + '&member=' + study.member);
+      await saves;
+      if (seq !== study.daySeq) return;
+      const data = await api('/api/study/day?date=' + encodeURIComponent(date) + '&member=' + member);
       if (seq !== study.daySeq) return;
       renderStudyDay(data);
     } catch (err) {
       if (seq !== study.daySeq) return;
       $('#sd-body').innerHTML = '<p class="muted sd-empty">加载失败，请点「今天」或翻页重试。</p>';  // 不留旧日期的列表，避免和标签对不上
       toast(err.message);
+    } finally {
+      if (seq === study.daySeq) {
+        $('#sd-body').inert = false;
+        $('#sd-body').removeAttribute('aria-busy');
+      }
     }
+  }
+  const episodeSaves = new Map();
+  const episodeKey = (id, date) => id + ':' + date;
+  function episodeEntry(el) {
+    const row = el.closest('.sd-row');
+    const key = episodeKey(row.dataset.id, row.dataset.date);
+    if (!episodeSaves.has(key)) episodeSaves.set(key, {
+      key, id: Number(row.dataset.id), date: row.dataset.date, member: Number(row.dataset.member),
+      revision: 0, queuedRevision: 0, dirty: false, value: null, timer: null, tail: null, restore: false,
+    });
+    return episodeSaves.get(key);
+  }
+  function episodeRow(entry) {
+    return $$('#sd-body .sd-row').find(row => Number(row.dataset.id) === entry.id
+      && row.dataset.date === entry.date && Number(row.dataset.member) === entry.member);
+  }
+  // 同一项、同一天的写入按顺序发出；序号同时保护尚未保存的新输入。
+  function queueStudyMutation(entry, run) {
+    const tail = entry.tail ? entry.tail.then(run) : run();
+    entry.tail = tail;
+    tail.finally(() => {
+      if (entry.tail !== tail) return;
+      entry.tail = null;
+      if (!entry.dirty && !entry.timer) {
+        episodeSaves.delete(entry.key);
+        if (entry.restore && state.view === 'study' && study.pane === 'day'
+          && study.member === entry.member && study.date === entry.date) loadStudyDay(entry.date);
+      }
+    });
+    return tail;
+  }
+  function saveEpisode(entry) {
+    clearTimeout(entry.timer); entry.timer = null;
+    if (!entry.dirty) return entry.tail || Promise.resolve();
+    entry.dirty = false;
+    const revision = entry.revision, episode = entry.value;
+    entry.queuedRevision = revision;
+    const settledInput = () => entry.revision === revision || (!entry.dirty && entry.queuedRevision === revision);
+    return queueStudyMutation(entry, async () => {
+      try {
+        const saved = await api('/api/study/progress', {
+          method: 'PUT', keepalive: true, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ item_id: entry.id, date: entry.date, episode }),
+        });
+        const row = episodeRow(entry);
+        // 即使有更新的输入，也保留最后确认的服务端快照，供取消无效输入时恢复。
+        if (row) {
+          Object.assign(row.studyItem, saved);
+          if (settledInput()) updateStudyDayRow(row, saved);
+        }
+      } catch (err) {
+        toast(err.message);
+        // 旧请求失败时保留后来的修改；最后一次失败才从服务端恢复。
+        if (settledInput()) entry.restore = true;
+      }
+    });
+  }
+  function flushEpisodeSaves() {
+    return Promise.all([...episodeSaves.values()].map(saveEpisode));
+  }
+  function scheduleEpisodeSave(input) {
+    const entry = episodeEntry(input);
+    clearTimeout(entry.timer); entry.timer = null;
+    // 数字框中的「-」「e」等未完成输入也会返回空串，不能当作清空删除。
+    if (input.validity.badInput) {
+      entry.dirty = false;
+      if (!entry.tail) {
+        const row = input.closest('.sd-row');
+        updateStudyDayRow(row, row.studyItem, false);
+        episodeSaves.delete(entry.key);
+      }
+      return;
+    }
+    const raw = input.value;
+    const value = Number(raw);
+    if (raw !== '' && !Number.isFinite(value)) return;
+    entry.value = raw === '' ? null : Math.max(0, Math.min(Number(input.max), Math.trunc(value)));
+    entry.revision++; entry.dirty = true; entry.restore = false;
+    entry.timer = setTimeout(() => {
+      // 只规范用户改过的值，不把沿用值悄悄写成当天的记录。
+      if (input.isConnected) input.value = entry.value == null ? '' : String(entry.value);
+      saveEpisode(entry);
+    }, 500);
+  }
+  function studyDayMeta(it) {
+    return `第 ${it.dayIndex} 天 / 共 ${it.total} 天　已学 ${it.done} 天　${esc(rangeText(it.start_date, it.end_date))}`;
+  }
+  function studyDayPlan(it) {
+    return esc(it.plan_name) + (it.missed > 0 ? ` <span class="sd-missed">已落下 ${it.missed} 天</span>` : '');
+  }
+  function episodeStatus(it, date) {
+    const when = date === todayStr() ? '今天' : '这一天';
+    if (date > todayStr()) return '还没到这一天';
+    if (!it.recorded) return it.episode > 0 ? `${when}还没记录，上次学到第 ${it.episode} 集` : '还没有记录';
+    const gain = it.gain > 0 ? `比上次多 ${it.gain} 集` : it.gain < 0 ? `比上次少 ${-it.gain} 集` : '和上次一样';
+    return `${when}学到第 ${it.episode} 集（${gain}）`;
+  }
+  function episodePace(it, date) {
+    if (it.expected == null) return '';
+    const when = date === todayStr() ? '今天' : '这一天';
+    const diff = it.diff > 0 ? `超前 ${it.diff} 集` : it.diff < 0 ? `落后 ${-it.diff} 集` : '刚好';
+    return `按计划${when}该到第 ${it.expected} 集 · ${diff}`;
+  }
+  function renderStudyEpisode(it, date) {
+    if (!(it.total_episodes > 0)) return '';
+    const controls = date <= todayStr() ? `<div class="sd-ep-controls">
+      <button type="button" class="sd-ep-btn" data-step="-1" aria-label="减少一集">－</button>
+      <input class="sd-ep-input" type="number" inputmode="numeric" min="0" max="${it.total_episodes}" step="1" value="${it.episode}" data-id="${it.id}" data-date="${esc(date)}" aria-label="学到第几集">
+      <button type="button" class="sd-ep-btn" data-step="1" aria-label="增加一集">＋</button>
+    </div>` : '';
+    return `<div class="sd-ep">
+      <div class="sd-ep-bar">${StudyBar.render({ episode: it.episode, total: it.total_episodes, expected: it.expected })}</div>
+      <div class="sd-meta"><span class="sd-ep-summary">${it.episode} / ${it.total_episodes} 集 · ${it.percent}%</span> <span class="sd-ep-finished${it.finished ? '' : ' hidden'}">已学完</span></div>
+      <div class="sd-meta sd-ep-status">${episodeStatus(it, date)}</div>
+      <div class="sd-meta sd-ep-pace${it.diff > 0 ? ' sd-ep-ahead' : it.diff < 0 ? ' sd-ep-behind' : ''}">${episodePace(it, date)}</div>
+      ${controls}
+    </div>`;
+  }
+  function updateStudyDayRow(row, saved, updateInput = true) {
+    const it = Object.assign(row.studyItem, saved), date = row.dataset.date;
+    row.classList.toggle('done', it.checked);
+    const button = $('.sd-check', row);
+    button.dataset.checked = it.checked ? '1' : '0';
+    button.textContent = it.checked ? '✓' : '';
+    button.setAttribute('aria-label', (it.checked ? '取消完成' : '标记学完') + '：' + it.name);
+    $('[data-role="day-meta"]', row).innerHTML = studyDayMeta(it);
+    $('[data-role="day-plan"]', row).innerHTML = studyDayPlan(it);
+    if (!(it.total_episodes > 0)) return;
+    $('.sd-ep-bar', row).innerHTML = StudyBar.render({ episode: it.episode, total: it.total_episodes, expected: it.expected });
+    $('.sd-ep-summary', row).textContent = `${it.episode} / ${it.total_episodes} 集 · ${it.percent}%`;
+    $('.sd-ep-finished', row).classList.toggle('hidden', !it.finished);
+    $('.sd-ep-status', row).textContent = episodeStatus(it, date);
+    const pace = $('.sd-ep-pace', row);
+    pace.textContent = episodePace(it, date);
+    pace.classList.toggle('sd-ep-ahead', it.diff > 0); pace.classList.toggle('sd-ep-behind', it.diff < 0);
+    const input = $('.sd-ep-input', row);
+    if (input && updateInput && document.activeElement !== input) input.value = String(it.episode);
   }
   function renderStudyDay(d) {
     const rows = d.items.map(it => `
-      <div class="sd-row${it.checked ? ' done' : ''}">
+      <div class="sd-row${it.checked ? ' done' : ''}" data-id="${it.id}" data-date="${esc(d.date)}" data-member="${study.member}">
         <button type="button" class="sd-check" data-id="${it.id}" data-date="${esc(d.date)}" data-checked="${it.checked ? 1 : 0}" aria-label="${it.checked ? '取消完成' : '标记学完'}：${esc(it.name)}">${it.checked ? '✓' : ''}</button>
         <div class="sd-main">
           <div class="sd-name">${esc(it.name)}</div>
-          <div class="sd-meta">第 ${it.dayIndex} 天 / 共 ${it.total} 天　已学 ${it.done} 天　${esc(rangeText(it.start_date, it.end_date))}</div>
+          <div class="sd-meta" data-role="day-meta">${studyDayMeta(it)}</div>
+          ${renderStudyEpisode(it, d.date)}
           ${it.note ? `<div class="sd-note">${esc(it.note)}</div>` : ''}
-          <div class="sd-meta">${esc(it.plan_name)}${it.missed > 0 ? ` <span class="sd-missed">已落下 ${it.missed} 天</span>` : ''}</div>
+          <div class="sd-meta" data-role="day-plan">${studyDayPlan(it)}</div>
         </div>
       </div>`).join('');
     const later = d.upcoming.length ? `
@@ -907,27 +1061,69 @@
       <div class="home-list">${d.upcoming.map(u => `<div class="home-row"><span class="nm">${esc(u.name)}</span><span class="meta">${esc(mdLabel(u.start_date))} 开始 · ${esc(u.plan_name)}</span></div>`).join('')}</div>` : '';
     $('#sd-body').innerHTML = (rows ? `<h3 class="sd-sub">这一天要学（${d.items.length} 项）</h3><div class="sd-list">${rows}</div>`
       : `<p class="muted sd-empty">这一天没有安排。到「大计划」里添加学习项吧。</p>`) + later;
+    const byId = new Map(d.items.map(it => [it.id, it]));
+    $$('#sd-body .sd-row').forEach(row => { row.studyItem = byId.get(Number(row.dataset.id)); });
   }
   $('#sd-body').addEventListener('click', async e => {
+    const step = e.target.closest('.sd-ep-btn');
+    if (step) {
+      const input = $('.sd-ep-input', step.closest('.sd-ep'));
+      input.value = String(Math.max(0, Math.min(Number(input.max), Math.trunc(Number(input.value) || 0) + Number(step.dataset.step))));
+      scheduleEpisodeSave(input);
+      return;
+    }
     const b = e.target.closest('.sd-check');
     if (!b || b.disabled) return;
     b.disabled = true;
-    const date = b.dataset.date;  // 用这一行渲染时的日期，而不是可能已被翻页改掉的 study.date
-    try {
-      await postJson('/api/study/check', { item_id: Number(b.dataset.id), date, checked: b.dataset.checked !== '1' }, 'PUT');
-      if (study.date === date) await loadStudyDay(date);
-    } catch (err) { toast(err.message); b.disabled = false; }
+    const entry = episodeEntry(b), checked = b.dataset.checked !== '1';
+    saveEpisode(entry);
+    const revision = entry.revision;
+    await queueStudyMutation(entry, async () => {
+      try {
+        const saved = await postJson('/api/study/check', { item_id: entry.id, date: entry.date, checked }, 'PUT');
+        const checkedRow = episodeRow(entry);
+        if (checkedRow) updateStudyDayRow(checkedRow, saved, false);
+        const data = await api('/api/study/day?date=' + encodeURIComponent(entry.date) + '&member=' + entry.member);
+        const row = episodeRow(entry), item = data.items.find(it => it.id === entry.id);
+        if (row && item) updateStudyDayRow(row, item, entry.revision === revision);
+      } catch (err) { toast(err.message); }
+      finally { b.disabled = false; }
+    });
   });
+  $('#sd-body').addEventListener('input', e => {
+    if (e.target.matches('.sd-ep-input')) scheduleEpisodeSave(e.target);
+  });
+  function flushEpisodeInput(e) {
+    const input = e.target;
+    if (!input.matches('.sd-ep-input')) return;
+    const entry = episodeSaves.get(episodeKey(input.dataset.id, input.dataset.date));
+    if (entry?.dirty) {
+      input.value = entry.value == null ? '' : String(entry.value);
+      saveEpisode(entry);
+    } else if (e.type === 'focusout' && !entry?.tail) {
+      input.value = String(input.closest('.sd-row').studyItem.episode);
+    }
+  }
+  $('#sd-body').addEventListener('change', flushEpisodeInput);
+  $('#sd-body').addEventListener('focusout', flushEpisodeInput);
+  $('#sd-body').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.matches('.sd-ep-input')) { e.preventDefault(); flushEpisodeInput(e); }
+  });
+  window.addEventListener('pagehide', flushEpisodeSaves);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushEpisodeSaves(); });
   $('#sd-prev').addEventListener('click', () => loadStudyDay(addDaysStr(study.date, -1)));
   $('#sd-next').addEventListener('click', () => loadStudyDay(addDaysStr(study.date, 1)));
   $('#sd-today').addEventListener('click', () => loadStudyDay(todayStr()));
 
   // 按月看
   async function loadStudyMonth(month) {
+    const saves = flushEpisodeSaves();
     const seq = ++study.monthSeq;
     study.month = month;
     $('#sm-label').innerHTML = esc(monthText(month)) + (month === monthOf(todayStr()) ? ' <span class="badge menu-cur">本月</span>' : '');
     try {
+      await saves;
+      if (seq !== study.monthSeq) return;
       const data = await api('/api/study/month?month=' + encodeURIComponent(month) + '&member=' + study.member);
       if (seq !== study.monthSeq) return;
       renderStudyMonth(data);
@@ -940,7 +1136,10 @@
       const on = new Set(it.days), done = new Set(it.checked);
       let cells = '';
       for (let i = 1; i <= d.daysInMonth; i++) cells += `<span class="sm-cell${on.has(i) ? ' on' : ''}${done.has(i) ? ' done' : ''}${i === todayDay ? ' today' : ''}" title="${i}日">${i}</span>`;
-      return `<div class="sm-item"><div class="sm-title"><b>${esc(it.name)}</b><span class="meta">${esc(it.plan_name)} · ${esc(rangeText(it.start_date, it.end_date))}</span></div><div class="sm-grid">${cells}</div></div>`;
+      const gainText = it.month_gain > 0 ? `本月学了 ${it.month_gain} 集` : it.month_gain < 0 ? `本月进度调回了 ${-it.month_gain} 集` : '本月没有新进度';
+      const bar = it.total_episodes > 0
+        ? `<div class="sm-ep">${StudyBar.render({ episode: it.episode, total: it.total_episodes })}<div class="sd-meta">${Number(it.episode)} / ${Number(it.total_episodes)} 集 · ${gainText}</div></div>` : '';
+      return `<div class="sm-item"><div class="sm-title"><b>${esc(it.name)}</b><span class="meta">${esc(it.plan_name)} · ${esc(rangeText(it.start_date, it.end_date))}</span></div>${bar}<div class="sm-grid">${cells}</div></div>`;
     }).join('') : '<p class="muted sd-empty">这个月没有安排。</p>';
   }
   $('#sm-prev').addEventListener('click', () => loadStudyMonth(addMonths(study.month, -1)));
@@ -949,8 +1148,11 @@
 
   // 大计划
   async function loadStudyPlans() {
+    const saves = flushEpisodeSaves();
     const seq = ++study.planSeq;
     try {
+      await saves;
+      if (seq !== study.planSeq) return;
       const plans = await api('/api/study/plans?member=' + study.member);
       const items = study.openPlan && plans.some(p => p.id === study.openPlan) ? await api('/api/study/items?plan=' + study.openPlan) : [];
       if (seq !== study.planSeq) return;
@@ -966,7 +1168,7 @@
       const out = plan && (it.start_date < plan.start_date || it.end_date > plan.end_date);
       return `<div class="si-row">
         <div class="si-main"><div class="sd-name">${esc(it.name)}</div>
-          <div class="sd-meta">${esc(rangeText(it.start_date, it.end_date))}　已学 ${done} / ${daysInclusive(it.start_date, it.end_date)} 天${out ? ' <span class="sd-missed">超出计划范围</span>' : ''}</div>
+          <div class="sd-meta">${esc(rangeText(it.start_date, it.end_date))}　已学 ${done} / ${daysInclusive(it.start_date, it.end_date)} 天${it.total_episodes > 0 ? `　${it.episode}/${it.total_episodes} 集` : ''}${out ? ' <span class="sd-missed">超出计划范围</span>' : ''}</div>
           ${it.note ? `<div class="sd-note">${esc(it.note)}</div>` : ''}</div>
         <button type="button" class="btn small" data-act="edit-item" data-id="${it.id}">编辑</button>
         <button type="button" class="btn small danger" data-act="del-item" data-id="${it.id}">删除</button>
@@ -1021,6 +1223,9 @@
     $('#se-end').value = row.end_date || '';
     $('#se-note').value = row.note || '';
     $('#se-note-wrap').classList.toggle('hidden', ctx.kind === 'plan');
+    $('#se-episodes-wrap').classList.toggle('hidden', ctx.kind === 'plan');
+    $('#se-episodes-help').classList.toggle('hidden', ctx.kind === 'plan');
+    $('#se-episodes').value = row.total_episodes || '';
     // 「谁的计划」只在大计划里出现；新建默认当前选中的成员，编辑默认它现在的归属
     $('#se-member-wrap').classList.toggle('hidden', ctx.kind !== 'plan');
     $('#se-member').innerHTML = study.members.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('');
@@ -1040,7 +1245,12 @@
     if (!body.name) { $('#se-err').textContent = '名称不能为空'; return; }
     if (!body.start_date || !body.end_date) { $('#se-err').textContent = '请选择开始和结束日期'; return; }
     if (body.end_date < body.start_date) { $('#se-err').textContent = '结束日期不能早于开始日期'; return; }
-    if (ctx.kind === 'item') { body.plan_id = ctx.planId; body.note = $('#se-note').value.trim(); }
+    if (ctx.kind === 'item') {
+      body.plan_id = ctx.planId; body.note = $('#se-note').value.trim();
+      const raw = $('#se-episodes').value.trim();
+      body.total_episodes = raw === '' ? 0 : Number(raw);
+      if (!Number.isInteger(body.total_episodes) || body.total_episodes < 0 || body.total_episodes > 9999) { $('#se-err').textContent = '总集数应为 0 到 9999 的整数'; return; }
+    }
     else body.member_id = Number($('#se-member').value);
     const url = '/api/study/' + (ctx.kind === 'plan' ? 'plans' : 'items') + (ctx.row ? '/' + ctx.row.id : '');
     study.saving = true; $('#se-save').disabled = true;

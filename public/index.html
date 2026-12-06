@@ -16,6 +16,7 @@
 
 <svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.2 10.6 12 3.4l8.8 7.2"/><path d="M5.6 9.6V20.2h12.8V9.6"/></symbol>
+  <symbol id="i-smart-home" viewBox="0 0 24 24"><path d="M3.2 10.6 12 3.4l8.8 7.2M5.6 9.6V20.2h12.8V9.6M8.8 12.8a4.8 4.8 0 0 1 6.4 0M10.4 15a2.4 2.4 0 0 1 3.2 0M12 17.2h.01"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3.2 20.4 7.4v9.2L12 20.8 3.6 16.6V7.4z"/><path d="M3.6 7.4 12 11.6l8.4-4.2"/><path d="M12 11.6v9.2"/></symbol>
   <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2.2l2.3 10.3h10.4L20.4 7H6.1"/><circle cx="9.2" cy="19.2" r="1.3"/><circle cx="17" cy="19.2" r="1.3"/></symbol>
   <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 3.6 3.6 6v14.4L9 18l6 2.4 5.4-2.4V3.6L15 6z"/><path d="M9 3.6V18M15 6v14.4"/></symbol>
@@ -114,6 +115,22 @@
 <section id="view-home" class="screen subview hidden">
   <header class="topbar"><h2><svg class="ico" aria-hidden="true"><use href="#i-home"></use></svg>家庭物资</h2><span id="home-date" class="muted"></span></header>
   <div id="home-body" class="pad home"></div>
+</section>
+
+<!-- 智能家居 -->
+<section id="view-ha" class="screen subview hidden" aria-labelledby="ha-title">
+  <header class="ha-toolbar">
+    <button type="button" id="ha-back" class="btn"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg>返回首页</button>
+    <h2 id="ha-title" tabindex="-1">智能家居 <span lang="en">Home Assistant</span></h2>
+    <button type="button" id="ha-more" class="btn" aria-controls="ha-actions" aria-expanded="false">更多</button>
+    <div id="ha-actions" role="group" aria-label="控制台操作">
+      <button type="button" id="ha-reload" class="btn">重新加载</button>
+      <a id="ha-open" class="btn" target="_blank" rel="noopener">独立打开</a>
+      <button type="button" id="ha-fullscreen" class="btn">全屏</button>
+    </div>
+  </header>
+  <p id="ha-status" class="hidden" role="status"></p>
+  <div id="ha-stage"></div>
 </section>
 
 <!-- 日常工具 -->
@@ -361,6 +378,7 @@
 
     <h3>其他</h3>
     <button type="button" id="logout" class="btn block">退出登录</button>
+    <p class="muted ha-account-note">Home Assistant 使用独立账号。退出本站后，浏览器可能仍会保留 Home Assistant 的登录状态。</p>
     <p class="muted">把本页「添加到主屏幕」后可像 App 一样使用。</p>
   </div>
 </section>
@@ -605,6 +623,7 @@
 <script src="/study-bar.js"></script>
 <script src="/img-scale.js"></script>
 <script src="/wav.js"></script>
+<script src="/ha-view.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

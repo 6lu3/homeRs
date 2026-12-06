@@ -4,6 +4,49 @@
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const ICO = (name, cls = 'ico') => `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
   const state = { items: [], locations: [], categories: [], editing: null, pendingImage: null, view: 'items' };
+  const haPage = $('#view-ha');
+  const haView = HaView.create(haPage);
+  let haSession;
+
+  function stopHa() {
+    if (haSession) clearTimeout(haSession.timer);
+    haSession = undefined;
+    haView.close();
+  }
+
+  // 验证物资站会话，HA 的独立会话仍由 HA 管理。
+  async function checkHaSession(session) {
+    if (!session || session.checking) return;
+    clearTimeout(session.timer);
+    session.checking = true;
+    try {
+      const { authed } = await api('/api/me', { cache: 'no-store' });
+      if (haSession !== session) return;
+      if (!authed) {
+        showLogin();
+        return;
+      }
+      if (!session.opened) {
+        haView.open();
+        session.opened = true;
+      }
+    } catch (err) {
+      if (haSession !== session) return;
+      if (!session.opened) switchView('home');
+      toast('未能验证本站登录：' + err.message);
+    } finally {
+      session.checking = false;
+      if (haSession === session && !document.hidden) {
+        session.timer = setTimeout(() => checkHaSession(session), 60000);
+      }
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!haSession) return;
+    if (document.hidden) clearTimeout(haSession.timer);
+    else checkHaSession(haSession);
+  });
 
   // ---------- 工具 ----------
   async function api(url, opts = {}) {
@@ -106,7 +149,13 @@
   }
 
   // ---------- 登录 ----------
-  function showLogin() { asrAbort(); $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); hideSubviews(); }
+  function showLogin() {
+    if (state.view === 'ha') switchView('items');
+    asrAbort();
+    $('#login').classList.remove('hidden');
+    $('#app').classList.add('hidden');
+    hideSubviews();
+  }
   function hideSubviews() { $$('.subview').forEach(v => v.classList.add('hidden')); }
   $('#login-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -522,7 +571,10 @@
   $$('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
   function switchView(view) {
     if (state.view === 'study') flushEpisodeSaves();
+    const leavingHa = state.view === 'ha' && view !== 'ha';
+    if (leavingHa) stopHa();
     state.view = view;
+    document.body.classList.toggle('ha-active', view === 'ha');
     $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
     const main = view === 'items';
     $('#app .topbar').classList.toggle('hidden', !main); $('#filters').classList.toggle('hidden', true);
@@ -536,13 +588,28 @@
     if (view === 'locations') { $('#view-locations').classList.remove('hidden'); renderLocations(); }
     if (view === 'plans') { $('#view-plans').classList.remove('hidden'); enterPlans(); }
     if (view === 'settings') { $('#view-settings').classList.remove('hidden'); loadReportStatus(); }
-    if (view === 'home') { $('#view-home').classList.remove('hidden'); renderHome(); }
+    if (view === 'home') {
+      $('#view-home').classList.remove('hidden');
+      if (leavingHa) $('[data-go="ha"]')?.focus();
+      renderHome().catch(err => {
+        if (state.view === 'home') toast(err.message);
+      });
+    }
+    if (view === 'ha') {
+      haPage.classList.remove('hidden');
+      $('#ha-back', haPage).focus();
+      if (!haSession) {
+        haSession = { checking: false, opened: false };
+        checkHaSession(haSession);
+      }
+    }
     if (view === 'shopping') { $('#view-shopping').classList.remove('hidden'); renderShopping(); }
     if (view === 'tools') $('#view-tools').classList.remove('hidden');
     if (view === 'menu') { $('#view-menu').classList.remove('hidden'); enterMenu(); }
     if (view === 'study') { $('#view-study').classList.remove('hidden'); enterStudy(); }
     if (view === 'work') { $('#view-work').classList.remove('hidden'); enterWork(); }
   }
+  $('#ha-back', haPage).addEventListener('click', () => switchView('home'));
   // ---------- 每周菜单 ----------
   const MEAL_NAMES = { breakfast: '早', lunch: '午', dinner: '晚' };
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -1960,6 +2027,7 @@
   // ---------- 首页仪表盘 ----------
   async function renderHome() {
     const d = await api('/api/dashboard');
+    const restoreHaFocus = state.view === 'home' && document.activeElement.matches('#home-body [data-go="ha"]');
     $('#home-date').textContent = d.today;
     const c = d.counts;
     const tile = (n, label, cls, view, extra = '') => `<button type="button" class="tile ${cls} ${n ? '' : 'dim'}" data-go="${view}" ${extra}><b>${n}</b><span>${label}</span></button>`;
@@ -1975,12 +2043,16 @@
         ${tile(c.expiringSoon, '30 天内到期', 'warn', 'items', 'data-exp="30"')}
         ${tile(c.low + c.shoppingExtra, '待购买', 'low', 'shopping')}
       </div>
-      <button type="button" class="home-tools" data-go="tools"><span class="tool-ico">${ICO('wrench')}</span><span class="tool-txt"><b>日常工具</b><span>每周菜单等小工具</span></span>${ICO('chevron-right')}</button>
+      <div class="home-shortcuts">
+        <button type="button" class="home-tools" data-go="ha"><span class="tool-ico">${ICO('smart-home')}</span><span class="tool-txt"><b>智能家居</b><span>查看与控制家中设备</span></span>${ICO('chevron-right')}</button>
+        <button type="button" class="home-tools" data-go="tools"><span class="tool-ico">${ICO('wrench')}</span><span class="tool-txt"><b>日常工具</b><span>菜单、学习与工作</span></span>${ICO('chevron-right')}</button>
+      </div>
       ${d.expiring.length ? `<section class="home-block home-expiring"><h3>${ICO('clock')}快到期 / 已过期</h3><div class="home-list">${expiring}</div></section>` : ''}
       ${d.low.length ? `<section class="home-block home-low"><h3>${ICO('cart')}库存不足</h3><div class="home-list">${low}</div></section>` : ''}
       <section class="home-block home-recent"><h3>${ICO('plus-circle')}最近添加</h3><div class="home-list">${recent || '<p class="muted">还没有物品</p>'}</div></section>
       <section class="home-block home-log"><h3>${ICO('file-text')}最近变动</h3><div class="home-list log">${log || '<p class="muted">暂无记录</p>'}</div></section>
       ${!d.expiring.length && !d.low.length ? `<p class="muted center home-status">${ICO('check-circle')}没有到期或缺货的物品</p>` : ''}`;
+    if (restoreHaFocus) $('#home-body [data-go="ha"]').focus();
   }
   $('#home-body').addEventListener('click', e => {
     const t = e.target.closest('[data-go]');

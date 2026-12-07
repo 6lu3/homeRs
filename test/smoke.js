@@ -670,6 +670,10 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       assert(r.status === 400 && r.body.error === 'done 应为 true 或 false', '每周工作：待办 done 不是布尔值被拒绝');
       r = await json('PUT', `/api/work/todos/${t1.id}`, { done: true, done_date: '2032-03-03' });
       assert(r.status === 200 && r.body.done === true && r.body.done_date === '2032-03-03', '每周工作：勾选待办，完成日期取请求里给的');
+      r = await call('GET', `/api/work/week?start=${W}&person=${first.id}`);
+      const dayTodos = r.body.days[2].completedTodos || [];
+      assert(dayTodos.some(t => t.id === t1.id && t.person_id === first.id && t.done === true && t.done_date === '2032-03-03' && t.due_date === '2032-03-09'), '每周工作：已完成待办按完成日期出现在对应的记录日');
+      assert(r.body.days[2].entries.some(e => e.id === e1.id) && !r.body.days.some(d => d.entries.some(e => e.text === '写方案')), '每周工作：保留手写记录且不复制待办到手写记录');
       r = await json('PUT', `/api/work/todos/${t2.id}`, { done: true });
       assert(r.status === 200 && /^\d{4}-\d{2}-\d{2}$/.test(r.body.done_date), '每周工作：勾选时不给完成日期，取服务器日期');
       const t2done = r.body.done_date;
@@ -716,6 +720,7 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       const ts = r.body; createdTodos.push(ts.id);
       r = await call('GET', `/api/work/week?start=${W}&person=${smoker.id}`);
       assert(r.body.days[2].entries.some(x => x.id === es.id) && !r.body.days.some(d => d.entries.some(x => x.id === e1.id)), '每周工作：人员之间的周视图互相隔离');
+      assert(!r.body.days.some(d => d.completedTodos.some(t => t.id === t1.id)), '每周工作：人员之间的已完成待办记录互相隔离');
       r = await call('GET', `/api/work/todos?person=${first.id}&filter=all`);
       assert(!r.body.some(x => x.id === ts.id), '每周工作：人员之间的待办互相隔离');
       r = await call('GET', `/api/work/todos?person=${smoker.id}&filter=all`);
@@ -737,7 +742,24 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       assert(plan.includes('- 已过期的事') && plan.includes('- 联系供应商') && plan.includes('- 整理测试报告（再改）'), '每周工作：下周计划含已过期的和没选日期的待办');
       assert(plan.indexOf('- 已过期的事') < plan.indexOf('- 联系供应商'), '每周工作：下周计划里有日期的在没日期的前面');
       assert(!plan.includes('- 写方案'), '每周工作：已完成的待办不在下周计划里');
+      assert(lines.filter(line => line === '- 写方案').length === 1, '每周工作：周报里的已完成待办只出现一次');
+
+      const movedDate = '2020-03-04';
+      r = await json('PUT', `/api/work/todos/${t1.id}`, { done_date: movedDate });
+      assert(r.status === 200 && r.body.done === true && r.body.done_date === movedDate && r.body.due_date === '2032-03-09' && r.body.text === '写方案', '每周工作：修改完成日期保留待办内容、完成状态和截止日期');
+      r = await json('PUT', `/api/work/todos/${t1.id}`, { done_date: '2020-02-30' });
+      assert(r.status === 400, '每周工作：不存在的完成日期被拒绝');
+      r = await json('PUT', `/api/work/todos/${t3.id}`, { done_date: movedDate });
+      assert(r.status === 400, '每周工作：未完成待办不能修改完成日期');
+      r = await call('GET', `/api/work/week?start=${W}&person=${first.id}`);
+      assert(!r.body.days.some(d => d.completedTodos.some(t => t.id === t1.id)), '每周工作：修改完成日期后从原周移除');
+      r = await call('GET', `/api/work/week?start=${movedDate}&person=${first.id}`);
+      assert(r.body.days[2].completedTodos.filter(t => t.id === t1.id).length === 1, '每周工作：修改完成日期后在新日期显示一次');
+      r = await call('GET', `/api/work/report?start=${movedDate}&person=${first.id}`);
+      assert(r.body.text.split('\n').includes('- 写方案'), '每周工作：改期后待办出现在新一周周报');
       r = await json('PUT', `/api/work/todos/${t1.id}`, { done: false });
+      r = await call('GET', `/api/work/week?start=${movedDate}&person=${first.id}`);
+      assert(!r.body.days.some(d => d.completedTodos.some(t => t.id === t1.id)), '每周工作：取消完成后从记录中移除待办');
       r = await call('GET', `/api/work/report?start=${W}&person=${first.id}`);
       assert(!r.body.text.split('\n').slice(0, r.body.text.split('\n').indexOf('下周计划')).includes('- 写方案'), '每周工作：取消勾选后从周报「做了什么」里消失');
       assert(r.body.text.split('\n').includes('- 写方案'), '每周工作：取消勾选后出现在下周计划里');
@@ -891,9 +913,14 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       r = await json('POST', '/api/work/entries', { person_id: me.id, date: '2032-03-03', text: '冒烟周报的记录' });
       assert(r.status === 200, '周报导出：为 prepare 建一条记录');
       const eid = r.body.id;
+      let tid;
       try {
+        r = await json('POST', '/api/work/todos', { person_id: me.id, text: '冒烟周报的已完成待办', done: true, done_date: '2032-03-03' });
+        assert(r.status === 200, '周报导出：为 prepare 建一条已完成待办');
+        tid = r.body.id;
         r = await json('POST', '/api/report/prepare', { person: me.id, start: '2032-03-01' });
         assert(r.status === 200 && r.body.empty === false && r.body.prompt.includes('冒烟周报的记录') && /^[0-9a-f]{32}$/.test(r.body.hash) && r.body.chars === [...r.body.prompt].length, '周报导出：prepare 返回提示词、指纹和字数');
+        assert(r.body.prompt.split('冒烟周报的已完成待办').length === 2, '周报导出：已完成待办只在提示词中出现一次');
         const hash1 = r.body.hash;
         r = await json('POST', '/api/report/prepare', { person: me.id, start: '2032-03-01' });
         assert(r.body.hash === hash1, '周报导出：同样的内容两次 prepare 指纹相同');
@@ -902,8 +929,14 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
           r = await json('POST', '/api/report/generate', { person: me.id, start: '2032-03-01', hash: hash1 });
           assert(r.status === 503 && r.body.error === '周报整理未配置', '周报导出：AI 没配置时 generate 返回 503');
         }
+        await json('PUT', `/api/work/todos/${tid}`, { done_date: '2020-03-04' });
+        r = await json('POST', '/api/report/prepare', { person: me.id, start: '2032-03-01' });
+        assert(!r.body.prompt.includes('冒烟周报的已完成待办'), '周报导出：改期后从原周提示词移除已完成待办');
+        r = await json('POST', '/api/report/prepare', { person: me.id, start: '2020-03-02' });
+        assert(r.body.prompt.split('冒烟周报的已完成待办').length === 2, '周报导出：改期后在新周提示词中收录已完成待办一次');
       } finally {
         await call('DELETE', `/api/work/entries/${eid}`);
+        if (tid) await call('DELETE', `/api/work/todos/${tid}`);
       }
 
       // 导出

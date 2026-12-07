@@ -1287,10 +1287,15 @@ function workDueDate(v) {
   if (v === undefined || v === '') return '';
   return workDate(v);
 }
+const workTodo = r => ({ ...r, done: !!r.done });
 const workTodoRow = id => {
   const r = db.prepare('SELECT id, person_id, text, due_date, done, done_date FROM work_todos WHERE id = ?').get(id);
-  return r && { ...r, done: !!r.done };
+  return r && workTodo(r);
 };
+const workCompletedTodosBetween = (person, from, to) => db.prepare(`
+  SELECT id, person_id, text, due_date, done, done_date FROM work_todos
+  WHERE person_id = ? AND done = 1 AND done_date >= ? AND done_date <= ? ORDER BY done_date, id
+`).all(person, from, to);
 const WORK_DONE_LIMIT = 200;   // 「已完成」视图最多显示最近这么多条
 
 route('GET', /^\/api\/work\/people$/, (req, res) => {
@@ -1316,9 +1321,9 @@ route('GET', /^\/api\/work\/week$/, (req, res, _m, url) => {
   const person = workPersonId(url.searchParams.get('person'));
   const start = workWeekStart(url.searchParams.get('start'));
   const end = menu.addDays(start, 6);
-  const rows = workEntriesBetween(person, start, end);
-  const days = Array.from({ length: 7 }, (_, i) => ({ date: menu.addDays(start, i), entries: [] }));
-  for (const r of rows) days.find(d => d.date === r.date).entries.push(r);
+  const days = Array.from({ length: 7 }, (_, i) => ({ date: menu.addDays(start, i), entries: [], completedTodos: [] }));
+  for (const r of workEntriesBetween(person, start, end)) days.find(d => d.date === r.date).entries.push(r);
+  for (const r of workCompletedTodosBetween(person, start, end)) days.find(d => d.date === r.done_date).completedTodos.push(workTodo(r));
   json(res, 200, { start, end, days });
 });
 route('POST', /^\/api\/work\/entries$/, async (req, res) => {
@@ -1377,11 +1382,10 @@ route('GET', /^\/api\/work\/todos$/, (req, res, _m, url) => {
   const filter = url.searchParams.get('filter') ?? 'open';
   if (!['open', 'done', 'all'].includes(filter)) throw new HttpError(400, 'filter 无效');
   const cols = 'id, text, due_date, done, done_date';
-  const fix = r => ({ ...r, done: !!r.done });
   // 没完成的：有日期的按日期升序（同日按 id），没日期的排在后面（按 id）
-  const open = () => db.prepare(`SELECT ${cols} FROM work_todos WHERE person_id = ? AND done = 0 ORDER BY (due_date = ''), due_date, id`).all(person).map(fix);
+  const open = () => db.prepare(`SELECT ${cols} FROM work_todos WHERE person_id = ? AND done = 0 ORDER BY (due_date = ''), due_date, id`).all(person).map(workTodo);
   // 已完成的：按完成日期倒序，最多 WORK_DONE_LIMIT 条
-  const done = () => db.prepare(`SELECT ${cols} FROM work_todos WHERE person_id = ? AND done = 1 ORDER BY done_date DESC, id DESC LIMIT ?`).all(person, WORK_DONE_LIMIT).map(fix);
+  const done = () => db.prepare(`SELECT ${cols} FROM work_todos WHERE person_id = ? AND done = 1 ORDER BY done_date DESC, id DESC LIMIT ?`).all(person, WORK_DONE_LIMIT).map(workTodo);
   json(res, 200, filter === 'open' ? open() : filter === 'done' ? done() : [...open(), ...done()]);
 });
 route('POST', /^\/api\/work\/todos$/, async (req, res) => {
@@ -1412,6 +1416,9 @@ route('PUT', /^\/api\/work\/todos\/(\d+)$/, async (req, res, [id]) => {
       next.done_date = '';
     }
     next.done = b.done;
+  } else if (b.done_date !== undefined) {
+    if (!cur.done) throw new HttpError(400, '只有已完成的待办可以修改完成日期');
+    next.done_date = workDate(b.done_date);
   }
   db.prepare('UPDATE work_todos SET text = ?, due_date = ?, done = ?, done_date = ? WHERE id = ?').run(next.text, next.due_date, next.done ? 1 : 0, next.done_date, id);
   json(res, 200, workTodoRow(id));
@@ -1428,7 +1435,7 @@ route('GET', /^\/api\/work\/report$/, (req, res, _m, url) => {
   const start = workWeekStart(url.searchParams.get('start'));
   const end = menu.addDays(start, 6);
   const entries = workEntriesBetween(person, start, end).map(e => ({ date: e.date, text: e.text }));
-  const doneTodos = db.prepare('SELECT done_date AS date, text FROM work_todos WHERE person_id = ? AND done = 1 AND done_date >= ? AND done_date <= ? ORDER BY done_date, id').all(person, start, end).map(r => ({ date: r.date, text: r.text }));
+  const doneTodos = workCompletedTodosBetween(person, start, end).map(t => ({ date: t.done_date, text: t.text }));
   const openTodos = db.prepare('SELECT due_date, text FROM work_todos WHERE person_id = ? AND done = 0 ORDER BY id').all(person).map(r => ({ due_date: r.due_date, text: r.text }));
   json(res, 200, work.buildReport({ start, entries, doneTodos, openTodos }));
 });
@@ -1466,7 +1473,7 @@ const reportDateParam = (url, k) => { const v = url.searchParams.get(k); if (!st
 function reportInputs(person, start) {
   const end = menu.addDays(start, 6);
   const entries = workEntriesBetween(person, start, end).map(e => ({ date: e.date, text: e.text }));
-  const doneTodos = db.prepare('SELECT done_date AS date, text FROM work_todos WHERE person_id = ? AND done = 1 AND done_date >= ? AND done_date <= ? ORDER BY done_date, id').all(person, start, end).map(r => ({ date: r.date, text: r.text }));
+  const doneTodos = workCompletedTodosBetween(person, start, end).map(t => ({ date: t.done_date, text: t.text }));
   const openTodos = db.prepare('SELECT due_date, text FROM work_todos WHERE person_id = ? AND done = 0 ORDER BY id').all(person).map(r => ({ due_date: r.due_date, text: r.text }));
   return { entries, doneTodos, openTodos, examples: reportStore.readExamples(), empty: !entries.length && !doneTodos.length };
 }

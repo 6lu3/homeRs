@@ -1335,7 +1335,7 @@
 
   // ---------- 每周工作 ----------
   const work = { person: null, people: [], start: null, target: null, addDate: null, week: null, weekSeq: 0, enterSeq: 0, editing: null, saving: false, adding: false,
-    tab: 'records', todoFilter: 'open', todos: [], todoSeq: 0, todoAdding: false, todoEditing: null, todoSaving: false, focusAdd: false };
+    tab: 'records', jumpToToday: false, todoFilter: 'open', todos: [], todoSeq: 0, todoAdding: false, todoEditing: null, todoSaving: false, focusAdd: false };
   // 选中的人员记在这台设备上；隐私模式下 localStorage 可能抛错，忽略即可
   const savedPerson = () => { try { return Number(localStorage.getItem('work_person')); } catch { return 0; } };
   const savePerson = id => { try { localStorage.setItem('work_person', String(id)); } catch { /* 忽略 */ } };
@@ -1370,7 +1370,7 @@
     }
     renderWorkPeople();
     loadReportStatus();                   // 「整理成正式周报」按钮是否可用
-    loadWorkWeek(mondayOf(todayStr()));   // 每次进入都回到本周
+    loadWorkWeek(mondayOf(todayStr()), { jumpToToday: true });
   }
   // 只有两个人以上才显示切换条
   function renderWorkPeople() {
@@ -1392,7 +1392,7 @@
     $('#td-body').innerHTML = '';
     renderWorkPeople();
     if (work.tab === 'todos') loadWorkTodos();
-    else loadWorkWeek(work.start || mondayOf(todayStr()), { keepTarget: true });
+    else loadWorkWeek(work.start, { keepTarget: true, jumpToToday: work.target === todayStr() });
   }
 
   function renderWorkHead() {
@@ -1400,8 +1400,9 @@
     $('#wk-label').innerHTML = `${esc(mdLabel(work.start))} – ${esc(mdLabel(end))}${work.start === mondayOf(todayStr()) ? ' <span class="badge menu-cur">本周</span>' : ''}`;
     $('#wk-target').textContent = `记到：${dayLabel(work.target)}（点下面某一天的标题可以改）`;
   }
-  async function loadWorkWeek(start, { keepTarget = false } = {}) {
+  async function loadWorkWeek(start, { keepTarget = false, jumpToToday = false } = {}) {
     const seq = ++work.weekSeq;
+    work.jumpToToday = jumpToToday || (keepTarget && start === work.start && work.jumpToToday);
     work.start = start;
     const inWeek = d => d >= start && d <= addDaysStr(start, 6);
     if (!keepTarget || !work.target || !inWeek(work.target)) work.target = inWeek(todayStr()) ? todayStr() : start;
@@ -1413,12 +1414,22 @@
       // 翻页加载期间屏幕上还是上一周，用户可能点了旧一周的标题；新一周回来时目标日若不在本周内就校正，免得记到看不见的那一天
       if (!inWeek(work.target)) { work.target = inWeek(todayStr()) ? todayStr() : start; renderWorkHead(); }
       renderWorkWeek();
+      if (work.jumpToToday && state.view === 'work' && work.tab === 'records') scrollWorkToToday();
+      work.jumpToToday = false;
     } catch (err) {
       if (seq !== work.weekSeq) return;
+      work.jumpToToday = false;
       work.week = null;
       $('#wk-body').innerHTML = '<p class="muted sd-empty">加载失败，请翻页或点「本周」重试。</p>';   // 不留旧内容，免得和标题对不上
       toast(err.message);
     }
+  }
+  function scrollWorkToToday() {
+    const today = $('#wk-body .wk-day.today');
+    if (!today) return;
+    const view = $('#view-work');
+    const header = $('.wk-header', view);
+    view.scrollTop += today.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 8;
   }
   function workEntryHtml(e) {
     return `<div class="wk-entry">
@@ -1427,29 +1438,45 @@
       <button type="button" class="wk-del" data-act="del" data-id="${e.id}" title="删除" aria-label="删除：${esc(e.text)}">×</button>
     </div>`;
   }
+  function completedTodoHtml(t) {
+    return `<div class="wk-entry wk-completed">
+      <span class="wk-dot" aria-hidden="true">✓</span>
+      <span class="wk-txt">${esc(t.text)}</span>
+      <span class="badge menu-cur">待办完成</span>
+    </div>`;
+  }
   function renderWorkWeek() {
     const today = todayStr();
     // 重绘会丢掉行内输入框，先记下里面还没提交的文字，画完再放回去
     const oldInput = $('#wk-body .wk-day-input');
     const keepText = oldInput ? oldInput.value : '', hadFocus = !!oldInput && document.activeElement === oldInput;
-    $('#wk-body').innerHTML = work.week.days.map(d => `
-      <div class="wk-day${d.date === work.target ? ' target' : ''}${d.date === today ? ' today' : ''}">
-        <div class="wk-day-bar">
-          <button type="button" class="wk-day-head" data-date="${esc(d.date)}">${WEEKDAYS[parseLocalDate(d.date).getDay()]} ${esc(mdLabel(d.date))}${d.date === today ? ' <span class="badge menu-cur">今天</span>' : ''}</button>
-          <button type="button" class="wk-day-plus${d.date === work.addDate ? ' on' : ''}" data-act="day-add" data-date="${esc(d.date)}" title="在这一天记一条" aria-label="在${esc(mdLabel(d.date))}记一条">${d.date === work.addDate ? '−' : '＋'}</button>
-        </div>
-        <div class="wk-list">${d.entries.map(workEntryHtml).join('') || '<div class="wk-empty">—</div>'}</div>
-        ${d.date === work.addDate ? `<form class="wk-day-add" data-date="${esc(d.date)}"><input class="wk-day-input" maxlength="200" placeholder="在这一天记一条…" autocomplete="off" enterkeyhint="send"><button type="submit" class="btn small primary">记</button></form>` : ''}
-      </div>`).join('');
+    $('#wk-body').innerHTML = work.week.days.map(d => {
+      const rows = d.entries.map(workEntryHtml).concat((d.completedTodos || []).map(completedTodoHtml));
+      return `
+        <div class="wk-day${d.date === work.target ? ' target' : ''}${d.date === today ? ' today' : ''}">
+          <div class="wk-day-bar">
+            <button type="button" class="wk-day-head" data-date="${esc(d.date)}">${WEEKDAYS[parseLocalDate(d.date).getDay()]} ${esc(mdLabel(d.date))}${d.date === today ? ' <span class="badge menu-cur">今天</span>' : ''}</button>
+            <button type="button" class="wk-day-plus${d.date === work.addDate ? ' on' : ''}" data-act="day-add" data-date="${esc(d.date)}" title="在这一天记一条" aria-label="在${esc(mdLabel(d.date))}记一条">${d.date === work.addDate ? '−' : '＋'}</button>
+          </div>
+          <div class="wk-list">${rows.join('') || '<div class="wk-empty">—</div>'}</div>
+          ${d.date === work.addDate ? `<form class="wk-day-add" data-date="${esc(d.date)}"><input class="wk-day-input" maxlength="200" placeholder="在这一天记一条…" autocomplete="off" enterkeyhint="send"><button type="submit" class="btn small primary">记</button></form>` : ''}
+        </div>`;
+    }).join('');
     const input = $('#wk-body .wk-day-input');
     // 只在用户刚点了「＋」，或者重绘前焦点本来就在行内输入框里时才聚焦；
     // 否则（比如用户正在顶部输入框打字时后台重绘）不能抢走焦点
     if (input) { input.value = keepText; if (hadFocus || work.focusAdd) input.focus(); }
     work.focusAdd = false;
   }
-  $('#wk-prev').addEventListener('click', () => { if (work.person != null) { work.addDate = null; loadWorkWeek(addDaysStr(work.start, -7)); } });
-  $('#wk-next').addEventListener('click', () => { if (work.person != null) { work.addDate = null; loadWorkWeek(addDaysStr(work.start, 7)); } });
-  $('#wk-today').addEventListener('click', () => { if (work.person != null) { work.addDate = null; loadWorkWeek(mondayOf(todayStr())); } });
+  function shiftWorkWeek(days) {
+    if (work.person == null) return;
+    work.addDate = null;
+    $('#view-work').scrollTop = 0;
+    loadWorkWeek(addDaysStr(work.start, days));
+  }
+  $('#wk-prev').addEventListener('click', () => shiftWorkWeek(-7));
+  $('#wk-next').addEventListener('click', () => shiftWorkWeek(7));
+  $('#wk-today').addEventListener('click', () => { if (work.person != null) { work.addDate = null; loadWorkWeek(mondayOf(todayStr()), { jumpToToday: true }); } });
   $('#work-back').addEventListener('click', () => switchView('tools'));
 
   // 打字记录（顶部输入框，记到「记到：…」那一天；只记「已做」，待办在「待办」标签里添加）
@@ -1583,19 +1610,20 @@
   });
 
   // ---- 待办标签 ----
-  // 标签切换：只负责显示哪个面板；待办标签才会去请求待办
   function showWorkTabUi(tab) {
     work.tab = tab;
     $$('.wk-tab').forEach(b => b.classList.toggle('active', b.dataset.wtab === tab));
+    $('#wk-week-nav').classList.toggle('hidden', tab !== 'records');
     $('#wk-records').classList.toggle('hidden', tab !== 'records');
     $('#wk-todos').classList.toggle('hidden', tab !== 'todos');
   }
   $$('.wk-tab').forEach(b => b.addEventListener('click', () => {
-    if (work.person == null) return;   // 人员没加载出来时先别切（上面有重试按钮）
-    showWorkTabUi(b.dataset.wtab);
-    if (b.dataset.wtab === 'todos') loadWorkTodos();
-    // 回到记录：如果周数据被清掉了（比如在待办标签里切了人员）就重新加载，否则会是一片空白
-    else if (!work.week) loadWorkWeek(work.start || mondayOf(todayStr()), { keepTarget: true });
+    const tab = b.dataset.wtab;
+    if (work.person == null || tab === work.tab) return;
+    showWorkTabUi(tab);
+    $('#view-work').scrollTop = 0;
+    if (tab === 'todos') loadWorkTodos();
+    else loadWorkWeek(work.start, { keepTarget: true, jumpToToday: true });
   }));
   $$('.td-filter').forEach(b => b.addEventListener('click', () => {
     if (work.person == null) return;
@@ -1621,6 +1649,11 @@
       toast(err.message);
     }
   }
+  // 写请求返回时用户可能已切到记录或换了人员，按当前正在看的面板刷新。
+  function refreshAfterTodoChange(person) {
+    if (state.view !== 'work' || person !== work.person) return;
+    return work.tab === 'todos' ? loadWorkTodos() : loadWorkWeek(work.start, { keepTarget: true });
+  }
   const findWorkTodo = id => work.todos.find(t => t.id === id);
   function todoRowHtml(t, today) {
     const overdue = !t.done && t.due_date && t.due_date < today;
@@ -1629,6 +1662,7 @@
     return `<div class="wk-entry td-row${t.done ? ' done' : ''}">
       <button type="button" class="wk-check" data-act="check" data-id="${t.id}" aria-label="${t.done ? '取消完成' : '标记完成'}：${esc(t.text)}">${t.done ? '✓' : ''}</button>
       <button type="button" class="wk-txt" data-act="edit" data-id="${t.id}">${esc(t.text)}<span class="td-meta">${label}</span></button>
+      ${t.done ? `<button type="button" class="btn small" data-act="edit-date" data-id="${t.id}">改完成日期</button>` : ''}
       ${!t.done && t.due_date ? `<button type="button" class="btn small" data-act="next" data-id="${t.id}">挪到下周</button>` : ''}
       <button type="button" class="wk-del" data-act="del" data-id="${t.id}" title="删除" aria-label="删除：${esc(t.text)}">×</button>
     </div>`;
@@ -1650,11 +1684,12 @@
     if (work.person == null) { toast('人员还没有加载出来，请稍候或点上面的重试'); return; }
     if (work.todoAdding) return;
     work.todoAdding = true;
+    const person = work.person;
     try {
-      await postJson('/api/work/todos', { person_id: work.person, text, due_date: $('#td-due').value || '' });
+      await postJson('/api/work/todos', { person_id: person, text, due_date: $('#td-due').value || '' });
       $('#td-text').value = ''; $('#td-due').value = '';
-      if (work.todoFilter === 'done') setTodoFilter('open');   // 新加的待办没完成，在「已完成」里看不到，切回「还没做」
-      await loadWorkTodos();
+      if (person === work.person && work.todoFilter === 'done') setTodoFilter('open');
+      await refreshAfterTodoChange(person);
     } catch (err) { toast(err.message); }
     finally { work.todoAdding = false; $('#td-text').focus(); }
   });
@@ -1666,7 +1701,11 @@
     const act = el.dataset.act, id = Number(el.dataset.id);
     const t = findWorkTodo(id);
     if (!t) { toast('这条待办已经不存在了'); loadWorkTodos(); return; }
-    if (act === 'edit') { openTodoEditor(t); return; }
+    if (act === 'edit' || act === 'edit-date') {
+      openTodoEditor(t);
+      if (act === 'edit-date') $('#td-edit-done').focus();
+      return;
+    }
     if (el.disabled) return;
     el.disabled = true;
     const person = work.person;
@@ -1687,19 +1726,25 @@
             try {
               await postJson('/api/work/todos', { person_id: person, ...saved });
               toast('已恢复');
-              if (person === work.person && work.tab === 'todos') loadWorkTodos();
+              await refreshAfterTodoChange(person);
             } catch (err) { toast(err.message); }
           },
         });
       }
-      await loadWorkTodos();
-    } catch (err) { toast(err.message); el.disabled = false; loadWorkTodos(); }   // 失败也刷新：可能已在别的设备上变了
+      await refreshAfterTodoChange(person);
+    } catch (err) { toast(err.message); el.disabled = false; refreshAfterTodoChange(person); }
   });
 
   // 编辑一条待办：文字、日期（可以清除）、删除
   function openTodoEditor(t) {
-    work.todoEditing = t.id; work.todoSaving = false;
+    work.todoEditing = { todo: t, person: work.person }; work.todoSaving = false;
     $('#td-edit-text').value = t.text; $('#td-edit-due').value = t.due_date || '';
+    const doneDate = $('#td-edit-done');
+    doneDate.disabled = !t.done;
+    doneDate.required = t.done;
+    doneDate.max = t.done_date > todayStr() ? t.done_date : todayStr();
+    doneDate.value = t.done_date || '';
+    $('#td-edit-done-field').classList.toggle('hidden', !t.done);
     $('#td-edit-err').textContent = '';
     $('#todo-editor').classList.remove('hidden');
   }
@@ -1709,30 +1754,42 @@
   $('#td-clear-due').addEventListener('click', () => { $('#td-edit-due').value = ''; });
   $('#td-edit-form').addEventListener('submit', async e => {
     e.preventDefault();
-    const id = work.todoEditing;
-    if (id == null || work.todoSaving) return;
+    const editing = work.todoEditing;
+    if (!editing || work.todoSaving) return;
+    const { todo, person } = editing;
     const text = $('#td-edit-text').value.trim();
     if (!text) { $('#td-edit-err').textContent = '内容不能为空'; return; }
+    const body = {};
+    const dueDate = $('#td-edit-due').value;
+    if (text !== todo.text) body.text = text;
+    if (dueDate !== todo.due_date) body.due_date = dueDate;
+    const doneDate = $('#td-edit-done').value;
+    if (todo.done && doneDate !== todo.done_date) {
+      if (!doneDate || doneDate > todayStr()) { $('#td-edit-err').textContent = '请选择今天或之前的完成日期'; return; }
+      body.done_date = doneDate;
+    }
+    if (!Object.keys(body).length) { closeTodoEditor(); return; }
     work.todoSaving = true; $('#td-edit-save').disabled = true; $('#td-edit-del').disabled = true;
     try {
-      await postJson('/api/work/todos/' + id, { text, due_date: $('#td-edit-due').value || '' }, 'PUT');   // 日期框为空 = 清除日期
+      await postJson('/api/work/todos/' + todo.id, body, 'PUT');
       work.todoSaving = false;
       closeTodoEditor();
-      loadWorkTodos();
+      refreshAfterTodoChange(person);
     } catch (err) { $('#td-edit-err').textContent = err.message; }
     finally { work.todoSaving = false; $('#td-edit-save').disabled = false; $('#td-edit-del').disabled = false; }
   });
   $('#td-edit-del').addEventListener('click', async () => {
-    const id = work.todoEditing;
-    if (id == null || work.todoSaving) return;
+    const editing = work.todoEditing;
+    if (!editing || work.todoSaving) return;
+    const { todo, person } = editing;
     if (!await askConfirm('删除这条待办？', { okText: '删除', danger: true })) return;
-    if (work.todoEditing !== id || work.todoSaving) return;   // 等确认期间弹层可能已经关了或在保存
+    if (work.todoEditing !== editing || work.todoSaving) return;   // 等确认期间弹层可能已经关了或在保存
     work.todoSaving = true; $('#td-edit-save').disabled = true; $('#td-edit-del').disabled = true;
     try {
-      await api('/api/work/todos/' + id, { method: 'DELETE' });
+      await api('/api/work/todos/' + todo.id, { method: 'DELETE' });
       work.todoSaving = false;
       closeTodoEditor();
-      loadWorkTodos();
+      refreshAfterTodoChange(person);
     } catch (err) { $('#td-edit-err').textContent = err.message; }
     finally { work.todoSaving = false; $('#td-edit-save').disabled = false; $('#td-edit-del').disabled = false; }
   });

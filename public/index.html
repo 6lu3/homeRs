@@ -211,23 +211,25 @@
 
 <!-- 每周工作 -->
 <section id="view-work" class="screen subview hidden">
-  <header class="topbar">
-    <button type="button" id="work-back" class="icon-btn" title="返回"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
-    <h2><svg class="ico" aria-hidden="true"><use href="#i-notebook"></use></svg>每周工作</h2>
-    <button type="button" id="work-people-btn" class="btn small">人员</button>
-  </header>
-  <div id="work-people" class="study-members hidden"></div>
-  <div class="wk-tabs" role="tablist">
-    <button type="button" class="wk-tab active" data-wtab="records">记录</button>
-    <button type="button" class="wk-tab" data-wtab="todos">待办</button>
+  <div class="wk-header">
+    <header class="topbar">
+      <button type="button" id="work-back" class="icon-btn" title="返回"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+      <h2><svg class="ico" aria-hidden="true"><use href="#i-notebook"></use></svg>每周工作</h2>
+      <button type="button" id="work-people-btn" class="btn small">人员</button>
+    </header>
+    <div id="work-people" class="study-members hidden"></div>
+    <div class="wk-tabs" role="tablist">
+      <button type="button" class="wk-tab active" data-wtab="records">记录</button>
+      <button type="button" class="wk-tab" data-wtab="todos">待办</button>
+    </div>
+    <div id="wk-week-nav" class="menu-nav">
+      <button type="button" id="wk-prev" class="icon-btn" title="上一周"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+      <span id="wk-label" class="menu-range"></span>
+      <button type="button" id="wk-next" class="icon-btn" title="下一周"><svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+      <button type="button" id="wk-today" class="btn small">本周</button>
+    </div>
   </div>
   <div id="wk-records">
-  <div class="menu-nav">
-    <button type="button" id="wk-prev" class="icon-btn" title="上一周"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
-    <span id="wk-label" class="menu-range"></span>
-    <button type="button" id="wk-next" class="icon-btn" title="下一周"><svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
-    <button type="button" id="wk-today" class="btn small">本周</button>
-  </div>
   <p id="wk-target" class="wk-target"></p>
   <form id="wk-form" class="quick">
     <input id="wk-text" placeholder="今天做了什么…" autocomplete="off" enterkeyhint="send" maxlength="200">
@@ -481,6 +483,7 @@
       <label>内容 *<input id="td-edit-text" required maxlength="200" autocomplete="off"></label>
       <label>待办日期（可不选）<input id="td-edit-due" type="date"></label>
       <button type="button" class="btn small" id="td-clear-due">清除日期</button>
+      <label id="td-edit-done-field" class="hidden">完成日期<input id="td-edit-done" type="date" disabled></label>
       <p id="td-edit-err" class="err"></p>
       <button type="button" class="btn block danger" id="td-edit-del">删除这条待办</button>
     </div>

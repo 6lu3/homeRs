@@ -11,6 +11,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon.svg">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/chat.css">
 </head>
 <body>
 
@@ -44,6 +45,13 @@
   <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="15" rx="3"/><path d="M8 3.5v4m8-4v4M4 10h16m-12 5h.1m3.9 0h.1m3.9 0h.1"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-3.6-.8L4 20l.9-4A8.5 8.5 0 1 1 20.5 11.5Z"/><path d="M8 11.5h.1m3.9 0h.1m3.9 0h.1" stroke-width="2.5"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 2.5c.8 5.8 2.8 8 8.5 9.5-5.7 1.5-7.7 3.7-8.5 9.5-.8-5.8-2.8-8-8.5-9.5 5.7-1.5 7.7-3.7 8.5-9.5Z"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9.5 5v14m-3-10h.1m-.1 3.5h.1" /></symbol>
+  <symbol id="i-send-up" viewBox="0 0 24 24"><path d="M12 19V5m-5.5 5.5L12 5l5.5 5.5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" /></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7.2h15M9 7.2V4.5h6v2.7m3 0-.8 12H6.8L6 7.2m4 3.5v5m4-5v5"/></symbol>
 </svg>
 
 <!-- 登录 -->
@@ -134,6 +142,53 @@
   </header>
   <p id="ha-status" class="hidden" role="status"></p>
   <div id="ha-stage"></div>
+</section>
+
+<!-- AI 问答 -->
+<section id="view-chat" class="screen subview hidden" aria-labelledby="chat-title">
+  <aside class="chat-sidebar" id="chat-sidebar" aria-labelledby="chat-history-title">
+    <div class="chat-sidebar-head">
+      <button type="button" class="chat-icon" id="chat-history-close" aria-label="收起对话历史"><svg class="ico" aria-hidden="true"><use href="#i-x"></use></svg></button>
+      <button type="button" id="chat-new"><svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg>新对话</button>
+    </div>
+    <h2 id="chat-history-title">对话历史</h2>
+    <div id="chat-history"></div>
+    <p class="chat-history-note">历史仅保存在此浏览器</p>
+  </aside>
+  <div class="chat-main">
+    <header class="chat-header">
+      <button type="button" class="chat-icon" id="chat-back" aria-label="返回首页"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+      <h2 id="chat-title">AI 问答</h2>
+      <button type="button" class="chat-icon" id="chat-history-toggle" aria-label="打开对话历史" aria-haspopup="dialog" aria-controls="chat-history-dialog"><svg class="ico" aria-hidden="true"><use href="#i-panel"></use></svg></button>
+    </header>
+    <div id="chat-scroll" class="chat-scroll">
+      <div class="chat-empty" id="chat-empty">
+        <span class="chat-emblem"><svg class="ico" aria-hidden="true"><use href="#i-sparkle"></use></svg></span>
+        <h3>有什么可以帮你？</h3>
+      </div>
+      <div id="chat-messages" aria-label="对话内容"></div>
+    </div>
+    <div class="chat-bottom">
+      <p id="chat-feedback" role="status" aria-atomic="true"></p>
+      <form id="chat-form">
+        <textarea id="chat-text" aria-label="输入问题" placeholder="输入你的问题…" rows="1" maxlength="8000" dir="auto"></textarea>
+        <div class="chat-composer-actions">
+          <label class="chat-model-picker">
+            <span>模型</span>
+            <select id="chat-model" aria-label="回答模型" disabled><option value="">正在读取…</option></select>
+            <svg class="ico" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+          </label>
+          <div class="chat-send-actions">
+            <button type="button" id="chat-asr" class="chat-icon asr-btn hidden" data-asr="chat" title="语音输入" aria-label="语音输入"><svg class="ico" aria-hidden="true"><use href="#i-mic"></use></svg><span class="asr-sec"></span></button>
+            <button type="submit" id="chat-send" class="chat-icon chat-primary" title="发送问题" aria-label="发送问题" disabled><svg class="ico" aria-hidden="true"><use href="#i-send-up"></use></svg></button>
+            <button type="button" id="chat-stop" class="chat-icon chat-primary hidden" title="停止生成" aria-label="停止生成"><svg class="ico" aria-hidden="true"><use href="#i-stop"></use></svg></button>
+          </div>
+        </div>
+      </form>
+      <p class="chat-provider-note">发送时，本轮对话会交给所选模型。</p>
+    </div>
+  </div>
+  <dialog id="chat-history-dialog" aria-label="对话历史"></dialog>
 </section>
 
 <!-- 日常工具 -->
@@ -702,6 +757,8 @@
 <script src="/img-scale.js"></script>
 <script src="/wav.js"></script>
 <script src="/ha-view.js"></script>
+<script src="/chat-markdown.js"></script>
+<script src="/chat-view.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

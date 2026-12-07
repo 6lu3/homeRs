@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const { once } = require('node:events');
 {
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major < 22 || (major === 22 && minor < 13)) {
@@ -1581,6 +1582,57 @@ route('POST', /^\/api\/report\/export$/, async (req, res) => {
   catch { console.log('周报导出：保存示例失败'); }
   const star = encodeURIComponent(filename).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   send(res, 200, buf, { 'Content-Type': DOCX_MIME, 'Content-Disposition': `attachment; filename="report.docx"; filename*=UTF-8''${star}`, 'Cache-Control': 'no-store' });
+});
+
+// ---------- AI 问答：已授权的模型列表与流式对话 ----------
+const { resolveConfig: resolveChatConfig, createChatService } = require('./lib/chat');
+const chat = createChatService({
+  getConfig: () => resolveChatConfig(config.chat, process.env, reportCfg()),
+  dataDir: DATA_DIR,
+});
+route('GET', /^\/api\/chat\/status$/, (req, res) => json(res, 200, chat.status()));
+route('POST', /^\/api\/chat\/respond$/, async (req, res) => {
+  const ct = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (ct !== 'application/json') throw new HttpError(415, '问答请求需要 JSON 格式');
+  const body = await readJson(req);
+  const client = new AbortController();
+  const onClose = () => client.abort();
+  if (res.destroyed) return;
+  res.once('close', onClose);
+  let heartbeat;
+  const line = event => JSON.stringify(event) + '\n';
+  try {
+    await chat.respond(body, {
+      disconnected: client.signal,
+      onReady() {
+        client.signal.throwIfAborted();
+        res.writeHead(200, {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Cache-Control': 'no-store, no-transform',
+          'X-Accel-Buffering': 'no',
+        });
+        res.flushHeaders();
+        heartbeat = setInterval(() => {
+          if (!res.destroyed && !res.writableNeedDrain) res.write('\n');
+        }, 15000);
+      },
+      async onDelta(text, signal) {
+        signal.throwIfAborted();
+        if (!res.write(line({ type: 'delta', text }))) await once(res, 'drain', { signal });
+      },
+    });
+    if (!res.destroyed) res.end(line({ type: 'done' }));
+  } catch (err) {
+    if (res.destroyed || client.signal.aborted) return;
+    const known = err instanceof ServiceError;
+    const message = known ? err.message : '问答暂时不可用，请稍后再试';
+    if (!known) console.log('AI 问答：处理请求失败');
+    if (res.headersSent) res.end(line({ type: 'error', message }));
+    else throw new HttpError(known ? err.status : 500, message);
+  } finally {
+    clearInterval(heartbeat);
+    res.off('close', onClose);
+  }
 });
 
 // ---------- 服务器 ----------

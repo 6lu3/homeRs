@@ -6,6 +6,13 @@
   const state = { items: [], locations: [], categories: [], editing: null, pendingImage: null, view: 'items' };
   const haPage = $('#view-ha');
   const haView = HaView.create(haPage);
+  const chatPage = $('#view-chat');
+  const chatView = ChatView.create(chatPage, {
+    api,
+    onBack: () => switchView('home'),
+    onExpired: showLogin,
+    confirmDelete: title => askConfirm(`删除对话「${title}」？`, { okText: '删除', danger: true }),
+  });
   let haSession;
 
   function stopHa() {
@@ -150,7 +157,7 @@
 
   // ---------- 登录 ----------
   function showLogin() {
-    if (state.view === 'ha') switchView('items');
+    if (state.view === 'ha' || state.view === 'chat') switchView('items');
     asrAbort();
     $('#login').classList.remove('hidden');
     $('#app').classList.add('hidden');
@@ -377,7 +384,7 @@
   // ---------- 语音录入 ----------
   // state：idle（空闲）/ starting（等待麦克风权限）/ recording（录音中）/ busy（识别中）
   // gen：每次放弃（切换页面、退出登录）加 1，等权限期间用户已经离开时，权限一到就丢掉，不再录音
-  // target：这次录音是哪个按钮发起的（'quick' 物品页一句话录入 / 'work' 每周工作），识别结果交给对应的处理
+  // target：识别结果交给发起录音的页面。
   const asr = { maxSeconds: 30, state: 'idle', gen: 0, target: null, snap: null, stream: null, rec: null, timer: null, tick: null, started: 0 };
   async function loadAsrStatus() {
     let on = false;
@@ -390,7 +397,7 @@
     $$('.asr-btn').forEach(b => b.classList.toggle('hidden', !on));
     $('#asr-hint').classList.toggle('hidden', !on);
   }
-  const asrIdleTitle = b => b.dataset.asr === 'work' ? '语音记录' : '语音录入';
+  const asrIdleTitle = b => ({ work: '语音记录', chat: '语音输入', quick: '语音录入' })[b.dataset.asr];
   function asrUi(state) {
     asr.state = state;
     if (state === 'idle') { asr.target = null; asr.snap = null; }
@@ -467,11 +474,13 @@
       if (!blob.size || secs < 0.5) { toast('没听清，再说一遍试试'); return; }
       const r = await api('/api/asr/transcribe', { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: await asrToWav(blob) });
       $('#toast').classList.add('hidden');
-      const text = String(r.text || '').trim().slice(0, 200);
+      const text = String(r.text || '').trim().slice(0, target === 'chat' ? 8000 : 200);
       if (!text) { toast('没听清，再说一遍试试'); return; }
       if (target === 'work') {
         // 每周工作：直接记到目标日（可撤销），不碰物品页的输入框
         await addWorkEntries(text, r.truncated ? '（录音太长，后面的没有识别）' : '', snap);
+      } else if (target === 'chat') {
+        chatView.dictate(text, snap);
       } else {
         $('#quick-text').value = text; // 替换输入框里原有的内容，然后和点「录入」一样解析并弹出确认卡
         await runQuick(text, r.truncated ? '这段话太长，后面的没有录入，请分开说。' : '');
@@ -482,7 +491,8 @@
   $$('.asr-btn').forEach(btn => btn.addEventListener('click', () => {
     if (asr.state === 'idle') {
       asr.target = btn.dataset.asr;   // 记下是谁发起的，识别结果交给它
-      asr.snap = asr.target === 'work' ? { person: work.person, date: work.target } : null;   // 每周工作：记下此刻选好的人员和日期
+      asr.snap = asr.target === 'work' ? { person: work.person, date: work.target }
+        : asr.target === 'chat' ? chatView.draftToken() : null;
       asr.state = 'starting'; // 等待权限弹窗期间忽略再次点击
       asrStart().finally(() => { if (asr.state === 'starting') asrUi('idle'); });
     } else if (asr.state === 'recording' && asr.target === btn.dataset.asr) asrStop();
@@ -572,9 +582,12 @@
   function switchView(view) {
     if (state.view === 'study') flushEpisodeSaves();
     const leavingHa = state.view === 'ha' && view !== 'ha';
+    const leavingChat = state.view === 'chat' && view !== 'chat';
     if (leavingHa) stopHa();
+    if (leavingChat) chatView.leave();
     state.view = view;
     document.body.classList.toggle('ha-active', view === 'ha');
+    document.body.classList.toggle('chat-active', view === 'chat');
     $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
     const main = view === 'items';
     $('#app .topbar').classList.toggle('hidden', !main); $('#filters').classList.toggle('hidden', true);
@@ -583,14 +596,15 @@
     if (!main) $('#empty').classList.add('hidden'); else $('#empty').classList.toggle('hidden', state.items.length > 0);
     hideSubviews();
     hidePinPop();
-    // 离开发起录音的那个页面就放弃这次录音（物品页的录音只在物品页有效，每周工作页同理）
-    if (!((view === 'items' && asr.target === 'quick') || (view === 'work' && asr.target === 'work'))) asrAbort();
+    // 离开发起录音的页面就放弃录音。
+    if (asr.target !== ({ items: 'quick', work: 'work', chat: 'chat' })[view]) asrAbort();
     if (view === 'locations') { $('#view-locations').classList.remove('hidden'); renderLocations(); }
     if (view === 'plans') { $('#view-plans').classList.remove('hidden'); enterPlans(); }
     if (view === 'settings') { $('#view-settings').classList.remove('hidden'); loadReportStatus(); }
     if (view === 'home') {
       $('#view-home').classList.remove('hidden');
       if (leavingHa) $('[data-go="ha"]')?.focus();
+      if (leavingChat) $('[data-go="chat"]')?.focus();
       renderHome().catch(err => {
         if (state.view === 'home') toast(err.message);
       });
@@ -603,6 +617,7 @@
         checkHaSession(haSession);
       }
     }
+    if (view === 'chat') { chatPage.classList.remove('hidden'); chatView.enter(); }
     if (view === 'shopping') { $('#view-shopping').classList.remove('hidden'); renderShopping(); }
     if (view === 'tools') $('#view-tools').classList.remove('hidden');
     if (view === 'menu') { $('#view-menu').classList.remove('hidden'); enterMenu(); }
@@ -2332,7 +2347,8 @@
   // ---------- 首页仪表盘 ----------
   async function renderHome() {
     const d = await api('/api/dashboard');
-    const restoreHaFocus = state.view === 'home' && document.activeElement.matches('#home-body [data-go="ha"]');
+    const restoreShortcut = state.view === 'home' && document.activeElement.matches('#home-body .home-shortcuts [data-go]')
+      ? document.activeElement.dataset.go : '';
     $('#home-date').textContent = d.today;
     const c = d.counts;
     const tile = (n, label, cls, view, extra = '') => `<button type="button" class="tile ${cls} ${n ? '' : 'dim'}" data-go="${view}" ${extra}><b>${n}</b><span>${label}</span></button>`;
@@ -2350,6 +2366,7 @@
       </div>
       <div class="home-shortcuts">
         <button type="button" class="home-tools" data-go="ha"><span class="tool-ico">${ICO('smart-home')}</span><span class="tool-txt"><b>智能家居</b><span>查看与控制家中设备</span></span>${ICO('chevron-right')}</button>
+        <button type="button" class="home-tools" data-go="chat"><span class="tool-ico">${ICO('chat')}</span><span class="tool-txt"><b>AI 问答</b><span>打字或语音提问</span></span>${ICO('chevron-right')}</button>
         <button type="button" class="home-tools" data-go="tools"><span class="tool-ico">${ICO('wrench')}</span><span class="tool-txt"><b>日常工具</b><span>菜单、学习与工作</span></span>${ICO('chevron-right')}</button>
       </div>
       ${d.expiring.length ? `<section class="home-block home-expiring"><h3>${ICO('clock')}快到期 / 已过期</h3><div class="home-list">${expiring}</div></section>` : ''}
@@ -2357,7 +2374,7 @@
       <section class="home-block home-recent"><h3>${ICO('plus-circle')}最近添加</h3><div class="home-list">${recent || '<p class="muted">还没有物品</p>'}</div></section>
       <section class="home-block home-log"><h3>${ICO('file-text')}最近变动</h3><div class="home-list log">${log || '<p class="muted">暂无记录</p>'}</div></section>
       ${!d.expiring.length && !d.low.length ? `<p class="muted center home-status">${ICO('check-circle')}没有到期或缺货的物品</p>` : ''}`;
-    if (restoreHaFocus) $('#home-body [data-go="ha"]').focus();
+    if (restoreShortcut) $(`#home-body [data-go="${restoreShortcut}"]`)?.focus();
   }
   $('#home-body').addEventListener('click', e => {
     const t = e.target.closest('[data-go]');

@@ -889,7 +889,7 @@ body.ha-active .tabbar { display: none; }
 .wk-completed .wk-txt { cursor: inherit; }
 .wk-completed .wk-dot { color: var(--primary-dark); }
 .wk-completed .badge { flex: none; white-space: nowrap; }
-.td-row.done .td-title { color: var(--muted); text-decoration: line-through; }
+.td-row.done .td-title { text-decoration: line-through; }
 .wk-entry .btn.small { flex: none; white-space: nowrap; }
 .wk-report-text { width: 100%; font: inherit; line-height: 1.6; }
 .wp-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -908,41 +908,98 @@ body.ha-active .tabbar { display: none; }
 }
 
 /* 每周工作：标签与待办清单（类名不要用 .study-tab，app.js 里有按它绑定的点击处理） */
-.wk-tabs { display: flex; gap: 6px; padding: 4px 14px 8px; }
-.wk-tab { flex: 1; padding: 8px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; transition: all .2s ease; }
-.wk-tab.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-dark); font-weight: 600; }
-.td-date-bar, .td-filters { display: flex; gap: 6px; padding: 0 14px 8px; }
-.td-date-bar input { width: auto; min-width: 0; flex: 1.5; }
-.td-filter { flex: 1; padding: 6px 0; border: 1px solid var(--line); border-radius: var(--radius-btn); background: var(--card); color: var(--muted); font: inherit; font-size: 13.5px; cursor: pointer; transition: all .2s ease; }
-.td-filter.active { background: var(--primary); border-color: var(--primary); color: #fff; }
-.td-form { display: grid; gap: 8px; padding: 0 14px 10px; }
-.td-add-fields { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.td-add-row { display: flex; gap: 8px; }
-.td-add-row input { min-width: 0; flex: 1; }
-.td-add-row .btn { flex: none; }
+.wk-tabs { display: flex; gap: 12px; margin: 0 14px; border-bottom: 1px solid var(--line); }
+.wk-tab { min-width: 72px; min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--primary-dark); font-size: 14px; cursor: pointer; }
+.wk-tab.active { border-bottom-color: var(--primary); color: var(--text); font-weight: 600; }
+.td-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 12px 14px 16px; }
+.td-current-date { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 3px 0 0; border: 0; border-radius: var(--radius-btn); background: none; color: var(--text); text-align: left; cursor: pointer; }
+.td-calendar-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px; background: var(--primary-soft); color: var(--primary-dark); }
+.td-calendar-icon .ico { width: 21px; height: 21px; }
+.td-current-date strong { display: block; font-size: 21px; line-height: 1.25; white-space: nowrap; }
+.td-current-date small { display: block; color: var(--primary-dark); font-size: 12px; line-height: 1.35; white-space: nowrap; }
+.td-current-date small:empty { display: none; }
+.td-chevron { flex: none; width: 14px; height: 14px; color: var(--primary-dark); }
+.td-view-controls { display: flex; align-items: center; gap: 7px; }
+.td-shortcuts { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--line); }
+.td-shortcuts button { min-height: 39px; padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--primary-dark); font-size: 13px; white-space: nowrap; cursor: pointer; }
+.td-shortcuts button[aria-pressed="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
+.td-scope-wrap { position: relative; }
+.td-scope-wrap select { appearance: none; width: auto; min-width: 74px; min-height: 44px; margin: 0; padding: 0 23px 0 9px; background: var(--card); color: var(--text); font-size: 13px; cursor: pointer; }
+.td-scope-wrap .ico { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); pointer-events: none; }
+.td-form { display: grid; gap: 8px; padding: 0 14px 14px; }
+.td-add-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; min-width: 0; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.td-add-fields #td-text { min-width: 0; min-height: 44px; margin: 0; border: 0; background: none; }
+.td-add-fields > .btn { min-height: 44px; }
+.td-schedule-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 44px; padding: 0 7px; border: 0; border-radius: var(--radius-btn); background: none; color: var(--primary-dark); font-size: 13px; white-space: nowrap; cursor: pointer; }
+.td-schedule-toggle .ico { width: 16px; height: 16px; }
+.td-schedule-toggle[aria-expanded="true"] { background: var(--primary-soft); }
+#td-create-fields { grid-column: 1 / -1; margin: 0 4px; padding: 10px 0 4px; border-top: 1px solid var(--line); }
 .td-schedule { display: flex; flex-wrap: wrap; gap: 8px; }
-.td-schedule label { flex: 1 1 120px; min-width: 0; margin: 0; }
-.td-schedule select, .td-schedule input { width: 100%; min-width: 0; }
+.td-schedule label, .td-field { flex: 1 1 120px; min-width: 0; margin: 0; color: var(--muted); font-size: 14px; }
+.td-schedule select { width: 100%; min-width: 0; min-height: 44px; }
+.td-date-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-btn); background: var(--field-bg); color: var(--text); text-align: left; cursor: pointer; }
+.td-date-field .ico { flex: none; width: 17px; height: 17px; color: var(--primary-dark); }
+#td-edit-done-field { margin-bottom: 12px; }
 .td-form .err { margin: 0; }
 .td-form .err:empty { display: none; }
 .sheet-scroll .td-schedule { margin-bottom: 12px; }
-.td-list { overflow: hidden; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: 4px 14px; }
-.td-meta { display: block; margin-top: 1px; color: var(--muted); font-size: 12.5px; }
-.td-overdue { margin-left: 4px; color: var(--warn); font-weight: 600; }
+.td-list { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); padding: 2px 10px; }
+.td-row { min-height: 56px; }
+.td-row + .td-row { border-top-style: solid; }
+.td-row.done .td-title, .td-meta { color: #74695f; }
+.td-row .wk-check { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--card); font-size: 15px; isolation: isolate; }
+.td-row .wk-check::before { content: ""; position: absolute; inset: 10px; border: 1.5px solid var(--line); border-radius: 50%; }
+.td-row .wk-check:hover::before { border-color: var(--primary); }
+.td-row.done .wk-check { background: none; }
+.td-row.done .wk-check::before { z-index: -1; border-color: var(--primary-dark); background: var(--primary-dark); }
+.td-meta { display: block; margin-top: 2px; font-size: 12.5px; }
+.td-overdue { display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: var(--radius-badge); background: var(--warn-soft); color: var(--primary-dark); font-weight: 600; }
+.td-defer { flex: none; min-height: 44px; padding: 0 5px; border: 0; border-radius: var(--radius-btn); background: none; color: var(--primary-dark); font-size: 13px; white-space: nowrap; cursor: pointer; }
+.td-row-menu { position: relative; flex: none; }
+.td-row-menu summary { width: 44px; height: 44px; list-style: none; }
+.td-row-menu summary::-webkit-details-marker { display: none; }
+.td-row-menu[open] summary { background: var(--field-bg); color: var(--text); }
+.td-row-actions { position: absolute; right: 0; top: 100%; z-index: 2; min-width: 135px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-sheet); }
+.td-row-menu.opens-up .td-row-actions { top: auto; bottom: 100%; }
+.td-row-actions button { display: block; width: 100%; min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--text); text-align: left; white-space: nowrap; cursor: pointer; }
+.td-row-actions button:hover, .td-defer:hover, .td-schedule-toggle:hover { background: var(--field-bg); }
+.td-row-actions .td-delete { color: var(--danger); }
 @media (max-width: 400px) {
-  .td-list { padding-inline: 8px; }
+  .td-calendar-icon { width: 35px; height: 35px; }
+  .td-current-date { gap: 5px; }
+  .td-current-date strong { font-size: 17px; }
+  .td-shortcuts button { padding-inline: 6px; }
+  .td-list { padding-inline: 3px; }
   .td-row { gap: 4px; }
-  .td-row .td-action { padding-inline: 6px; }
+  .td-toolbar, .td-view-controls { gap: 5px; }
+  .td-scope-wrap select { min-width: 62px; padding-left: 7px; }
 }
 @media (min-width: 720px) {
-  #view-work .wk-tabs, #wk-week-nav, #view-work > #wk-records, #view-work > #wk-todos { width: calc(100% - 48px); max-width: 760px; margin-right: auto; margin-left: auto; }
-  #view-work .wk-tabs, #wk-week-nav { padding-right: 0; padding-left: 0; }
-  /* 面板挪进容器后，里面的块不再各自居中，而是顶满容器（容器已经居中） */
+  #view-work .wk-header .topbar, #view-work .wk-tabs, #wk-week-nav, #view-work > #wk-records, #view-work > #wk-todos { width: calc(100% - 48px); max-width: 760px; margin-right: auto; margin-left: auto; }
+  #view-work .wk-header .topbar, #wk-week-nav { padding-right: 0; padding-left: 0; }
   #view-work #wk-records > .wk-target, #view-work #wk-records > #wk-form, #view-work #wk-records > .pad { width: 100%; max-width: none; margin: 0; padding-right: 0; padding-left: 0; }
-  #view-work #wk-todos .td-date-bar, #view-work #wk-todos .td-filters, #view-work #wk-todos .td-form, #view-work #wk-todos .pad { padding-right: 0; padding-left: 0; }
-  .td-list { padding: 4px 18px; }
-  .wk-tab:hover:not(.active), .td-filter:hover:not(.active) { background: var(--field-bg); color: var(--text); }
+  #view-work #wk-todos .td-toolbar, #view-work #wk-todos .td-form, #view-work #wk-todos .pad { padding-right: 0; padding-left: 0; }
+  .wk-tab:hover:not(.active) { background: var(--field-bg); color: var(--text); }
 }
+
+.td-calendar { width: min(358px, calc(100% - 28px)); max-height: calc(100% - 24px); padding: 14px; border: 1px solid var(--line); border-radius: 20px; background: var(--card); color: var(--text); box-shadow: var(--shadow-sheet); }
+.td-calendar::backdrop { background: rgba(43, 38, 34, .35); }
+.td-cal-head, .td-cal-month, .td-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.td-cal-head h3 { margin: 0; font-size: 16px; }
+.td-cal-head .icon-btn, .td-cal-month .icon-btn { width: 44px; height: 44px; }
+.td-cal-month { margin: 2px 0 8px; border-radius: 12px; background: var(--field-bg); }
+.td-cal-month .icon-btn:disabled { opacity: .4; cursor: default; }
+.td-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.td-cal-weekdays { margin: 0 0 4px; color: var(--primary-dark); font-size: 12px; }
+.td-cal-grid button { min-height: 40px; padding: 0; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--text); cursor: pointer; }
+.td-cal-grid button:hover:not(:disabled) { background: var(--field-bg); }
+.td-cal-grid button[aria-current="date"] { border-color: var(--primary); color: var(--primary-dark); font-weight: 600; }
+.td-cal-grid button[aria-pressed="true"], .td-cal-grid button[aria-pressed="true"]:hover { background: var(--primary-dark); color: var(--card); }
+.td-cal-grid button:disabled { opacity: .35; cursor: default; }
+.td-cal-foot { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.td-cal-foot { gap: 5px; }
+.td-cal-foot input { flex: 1; width: 0; min-width: 0; min-height: 44px; margin: 0; padding-inline: 7px; }
+.td-cal-foot .btn { flex: none; min-height: 44px; padding-inline: 8px; white-space: nowrap; }
 
 /* 正式周报：整理成 docx 之前的草稿（项目块、计划行、单休 / 双休切换） */
 #wk-report2-btn { margin-top: 8px; }

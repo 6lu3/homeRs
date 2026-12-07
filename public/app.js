@@ -1636,8 +1636,7 @@
   }
   $('#td-today').addEventListener('click', () => selectTodoFilter('day'));
   $('#td-tomorrow').addEventListener('click', () => selectTodoFilter('day', addDaysStr(todayStr(), 1)));
-  $('#td-view-date').addEventListener('change', e => selectTodoFilter('day', e.target.value));
-  $$('.td-filter[data-filter]').forEach(b => b.addEventListener('click', () => selectTodoFilter(b.dataset.filter)));
+  $('#td-scope').addEventListener('change', e => selectTodoFilter(e.target.value));
 
   function setTodoFilter(filter, date = '') {
     work.todoFilter = filter;
@@ -1648,13 +1647,12 @@
   function updateTodoViewUi() {
     const today = todayStr();
     const date = work.todoFilter === 'day' ? work.todoDate || today : '';
-    $('#td-view-date').value = date;
-    for (const button of $$('.td-filter')) {
-      const active = button.dataset.filter ? button.dataset.filter === work.todoFilter
-        : date === (button.id === 'td-today' ? today : addDaysStr(today, 1));
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', String(active));
-    }
+    $('#td-scope').value = work.todoFilter;
+    $('#td-view-label').textContent = date ? todoDateLabel(date) : '选择日期';
+    const year = date.slice(0, 4);
+    $('#td-view-weekday').textContent = date ? `${year === today.slice(0, 4) ? '' : year + '年 · '}${WEEKDAYS[parseTodoCalendarDate(date).getDay()]}` : '';
+    $('#td-today').setAttribute('aria-pressed', String(date === today));
+    $('#td-tomorrow').setAttribute('aria-pressed', String(date === addDaysStr(today, 1)));
   }
   async function loadWorkTodos() {
     if (work.person == null) return;
@@ -1685,20 +1683,128 @@
     return work.tab === 'todos' ? loadWorkTodos() : loadWorkWeek(work.start, { keepTarget: true });
   }
   const findWorkTodo = id => work.todos.find(t => t.id === id);
+  const todoDateLabel = d => `${Number(d.slice(5, 7))}月${Number(d.slice(8, 10))}日`;
+  const parseTodoCalendarDate = date => new Date(date + 'T12:00:00');
+  const formatTodoCalendarDate = date => fmtLocalDate(date).padStart(10, '0');
+  const todoCalendar = $('#td-calendar');
+  const todoCalDays = $('#td-cal-days');
+  const todoCalExact = $('#td-view-date');
+  let todoCalField = null, todoCalSelected = '', todoCalFocus = '', todoCalMonth = '';
+  const todoCalMin = todoCalExact.min, todoCalMax = todoCalExact.max;
+
+  function renderTodoCalendar(focusDay = false) {
+    const first = parseTodoCalendarDate(todoCalMonth + '-01');
+    const offset = (first.getDay() + 6) % 7;
+    const today = todayStr();
+    const year = first.getFullYear(), month = first.getMonth();
+    $('#td-cal-month-label').textContent = `${year}年${month + 1}月`;
+    $('#td-cal-prev').disabled = todoCalMonth === todoCalMin.slice(0, 7);
+    $('#td-cal-next').disabled = todoCalMonth === todoCalExact.max.slice(0, 7);
+    const cells = Array(offset).fill('<span aria-hidden="true"></span>');
+    for (let n = 1; first.getMonth() === month; n++, first.setDate(n)) {
+      const date = formatTodoCalendarDate(first);
+      cells.push(`<button type="button" data-cal-day="${date}" aria-label="${year}年${dayLabel(date)}"
+        aria-pressed="${date === todoCalSelected}"${date === today ? ' aria-current="date"' : ''}
+        tabindex="${date === todoCalFocus ? 0 : -1}"${date > todoCalExact.max ? ' disabled' : ''}>${n}</button>`);
+    }
+    todoCalDays.innerHTML = cells.join('');
+    if (focusDay) $('button[tabindex="0"]', todoCalDays)?.focus();
+  }
+  function openTodoCalendar(field = null) {
+    if (field?.disabled || todoCalendar.open) return;
+    todoCalField = field;
+    todoCalSelected = field ? field.value : work.todoFilter === 'day' ? work.todoDate || todayStr() : '';
+    todoCalExact.max = field?.max || todoCalMax;
+    todoCalExact.value = todoCalSelected;
+    todoCalFocus = todoCalSelected || todayStr();
+    if (todoCalFocus > todoCalExact.max) todoCalFocus = todoCalExact.max;
+    todoCalMonth = todoCalFocus.slice(0, 7);
+    $('#td-cal-title').textContent = field ? $('#' + field.id + '-label').textContent : '选择查看日期';
+    renderTodoCalendar();
+    todoCalendar.showModal();
+    $('button[tabindex="0"]', todoCalDays)?.focus();
+  }
+  function chooseTodoCalendarDate(date) {
+    if (!date || date < todoCalMin || date > todoCalExact.max) return;
+    const field = todoCalField;
+    todoCalendar.close();
+    if (field) {
+      field.value = date;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      selectTodoFilter('day', date === todayStr() ? '' : date);
+    }
+  }
+  function moveTodoCalendarMonth(step) {
+    const month = parseTodoCalendarDate(todoCalMonth + '-01');
+    month.setMonth(month.getMonth() + step);
+    todoCalMonth = formatTodoCalendarDate(month).slice(0, 7);
+    todoCalFocus = todoCalSelected.startsWith(todoCalMonth + '-') ? todoCalSelected : todoCalMonth + '-01';
+    renderTodoCalendar();
+    if (document.activeElement.disabled) $('button[tabindex="0"]', todoCalDays)?.focus();
+  }
+  $('#td-calendar-open').addEventListener('click', () => openTodoCalendar());
+  $$('[data-todo-date]').forEach(button => button.addEventListener('click', () => {
+    openTodoCalendar(document.getElementById(button.dataset.todoDate));
+  }));
+  $('#td-cal-close').addEventListener('click', () => todoCalendar.close());
+  $('#td-cal-prev').addEventListener('click', () => moveTodoCalendarMonth(-1));
+  $('#td-cal-next').addEventListener('click', () => moveTodoCalendarMonth(1));
+  $('#td-cal-today').addEventListener('click', () => chooseTodoCalendarDate(todayStr()));
+  $('#td-cal-jump-form').addEventListener('submit', e => {
+    e.preventDefault();
+    chooseTodoCalendarDate(todoCalExact.value);
+  });
+  todoCalDays.addEventListener('click', e => {
+    const button = e.target.closest('[data-cal-day]');
+    if (button) chooseTodoCalendarDate(button.dataset.calDay);
+  });
+  todoCalDays.addEventListener('keydown', e => {
+    const button = e.target.closest('[data-cal-day]');
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (!button || !step) return;
+    e.preventDefault();
+    const day = parseTodoCalendarDate(button.dataset.calDay);
+    day.setDate(day.getDate() + step);
+    if (day.getFullYear() < 100 || day.getFullYear() > 9999) return;
+    const date = formatTodoCalendarDate(day);
+    if (date > todoCalExact.max) return;
+    todoCalFocus = date;
+    todoCalMonth = date.slice(0, 7);
+    renderTodoCalendar(true);
+  });
+  todoCalendar.addEventListener('click', e => {
+    if (e.target !== todoCalendar) return;
+    const bounds = todoCalendar.getBoundingClientRect();
+    if (e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom) todoCalendar.close();
+  });
+
+  function todoScheduleLabel(start, due) {
+    if (!due) return '无日期';
+    if (start && start !== due) return `${mdLabel(start)}–${mdLabel(due)}`;
+    return todoDateLabel(due);
+  }
+  const todoFullDateLabel = d => `${d.slice(0, 4) === todayStr().slice(0, 4) ? '' : d.slice(0, 4) + '年'}${todoDateLabel(d)}`;
   function todoRowHtml(t, today) {
     const overdue = !t.done && t.due_date && t.due_date < today;
-    const planned = t.start_date && t.start_date !== t.due_date ? `${mdLabel(t.start_date)} – ${mdLabel(t.due_date)}`
-      : t.due_date ? mdLabel(t.due_date) : '无日期';
-    const label = t.done ? `完成于 ${esc(mdLabel(t.done_date))}${t.due_date ? ` · 原安排 ${esc(planned)}` : ''}`
-      : `${esc(planned)}${overdue ? ' <span class="td-overdue">延期</span>' : ''}`;
+    const planned = todoScheduleLabel(t.start_date, t.due_date);
+    const dateIsRedundant = work.todoFilter === 'day' && !t.start_date && t.due_date === (work.todoDate || today);
+    const label = t.done ? `完成于 ${esc(todoFullDateLabel(t.done_date))}`
+      : `${dateIsRedundant ? '' : esc(planned)}${overdue ? ' <span class="td-overdue">延期</span>' : ''}`;
     const canDefer = !t.done && t.due_date && t.due_date <= today;
     return `<div class="wk-entry td-row${t.done ? ' done' : ''}">
       <button type="button" class="wk-check" data-act="check" data-id="${t.id}" aria-label="${t.done ? '取消完成' : '标记完成'}：${esc(t.text)}">${t.done ? '✓' : ''}</button>
-      <button type="button" class="wk-txt" data-act="edit" data-id="${t.id}"><span class="td-title">${esc(t.text)}</span><span class="td-meta">${label}</span></button>
-      ${t.done ? `<button type="button" class="btn small td-action" data-act="edit-date" data-id="${t.id}">改完成日期</button>` : ''}
-      ${canDefer ? `<button type="button" class="btn small td-action" data-act="tomorrow" data-id="${t.id}">顺延到明天</button>` : ''}
-      ${!t.done && t.due_date && !canDefer ? `<button type="button" class="btn small td-action" data-act="next" data-id="${t.id}">挪到下周</button>` : ''}
-      <button type="button" class="wk-del" data-act="del" data-id="${t.id}" title="删除" aria-label="删除：${esc(t.text)}">×</button>
+      <button type="button" class="wk-txt" data-act="edit" data-id="${t.id}"><span class="td-title">${esc(t.text)}</span>${label ? `<span class="td-meta">${label}</span>` : ''}</button>
+      ${canDefer ? `<button type="button" class="td-defer" data-act="tomorrow" data-id="${t.id}">顺延到明天</button>` : ''}
+      <details class="td-row-menu">
+        <summary class="icon-btn" aria-label="更多操作：${esc(t.text)}"><svg class="ico" aria-hidden="true"><use href="#i-more"></use></svg></summary>
+        <div class="td-row-actions">
+          <button type="button" data-act="edit" data-id="${t.id}">编辑待办</button>
+          ${t.done ? `<button type="button" data-act="edit-date" data-id="${t.id}">改完成日期</button>` : ''}
+          ${!t.done && t.due_date && !canDefer ? `<button type="button" data-act="next" data-id="${t.id}">挪到下周</button>` : ''}
+          <button type="button" class="td-delete" data-act="del" data-id="${t.id}">删除</button>
+        </div>
+      </details>
     </div>`;
   }
   function renderWorkTodos() {
@@ -1715,13 +1821,26 @@
     const start = $('[data-schedule-start]', form);
     const due = $('[data-schedule-due]', form);
     $('input', start).disabled = mode !== 'range';
-    $('input', start).required = mode === 'range';
     start.classList.toggle('hidden', mode !== 'range');
     $('input', due).disabled = mode === 'none';
-    $('input', due).required = mode !== 'none';
     $('span', due).textContent = mode === 'range' ? '截止日期' : '日期';
     due.classList.toggle('hidden', mode === 'none');
+    $$('[data-todo-date]', form).forEach(button => {
+      const date = document.getElementById(button.dataset.todoDate).value;
+      $('span', button).textContent = date ? todoFullDateLabel(date) : '选择日期';
+    });
+    if (form.id === 'td-form') {
+      const date = $('input', due).value;
+      const from = mode === 'range' ? $('input', start).value : '';
+      $('#td-create-date-label').textContent = mode === 'none' ? '无日期'
+        : date ? todoScheduleLabel(from, date) : '安排日期';
+    }
   }
+  function showTodoCreateSchedule(open) {
+    $('#td-create-schedule').setAttribute('aria-expanded', String(open));
+    $('#td-create-fields').classList.toggle('hidden', !open);
+  }
+  $('#td-create-schedule').addEventListener('click', e => showTodoCreateSchedule(e.currentTarget.getAttribute('aria-expanded') === 'false'));
   function resetTodoCreateSchedule() {
     work.todoScheduleEdited = false;
     $('#td-mode').value = work.todoFilter === 'day' ? 'day' : 'none';
@@ -1734,6 +1853,10 @@
     const mode = $('[data-schedule-mode]', form).value;
     const dueDate = mode === 'none' ? '' : $('[data-schedule-due] input', form).value;
     const startDate = mode === 'range' ? $('[data-schedule-start] input', form).value : '';
+    if ((mode !== 'none' && !dueDate) || (mode === 'range' && !startDate)) {
+      error.textContent = mode === 'range' ? '请选择开始和截止日期' : '请选择日期';
+      return null;
+    }
     if (mode === 'range' && startDate > dueDate) {
       error.textContent = '截止日期不能早于开始日期';
       return null;
@@ -1747,11 +1870,15 @@
     }
     updateTodoSchedule(select.form);
   }));
-  $('#td-form .td-schedule').addEventListener('input', () => {
+  $('#td-form .td-schedule').addEventListener('input', e => {
     work.todoScheduleEdited = true;
     $('#td-add-err').textContent = '';
+    updateTodoSchedule(e.target.form);
   });
-  $('#td-edit-form .td-schedule').addEventListener('input', () => { $('#td-edit-err').textContent = ''; });
+  $('#td-edit-form').addEventListener('input', e => {
+    $('#td-edit-err').textContent = '';
+    if (e.target.type === 'date') updateTodoSchedule(e.currentTarget);
+  });
   // 添加时默认安排在当前查看的日期，也可以单独修改日期。
   $('#td-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -1762,7 +1889,7 @@
     const error = $('#td-add-err');
     error.textContent = '';
     const schedule = readTodoSchedule(e.currentTarget, error);
-    if (!schedule) return;
+    if (!schedule) { showTodoCreateSchedule(true); return; }
     const fields = $('.td-add-fields', e.currentTarget);
     const button = $('button[type="submit"]', fields);
     work.todoAdding = true;
@@ -1774,6 +1901,7 @@
       $('#td-text').value = '';
       if (person === work.person && filter === 'done' && work.todoFilter === 'done') setTodoFilter('open');
       resetTodoCreateSchedule();
+      showTodoCreateSchedule(false);
       await refreshAfterTodoChange(person);
     } catch (err) { error.textContent = err.message; }
     finally {
@@ -1786,15 +1914,35 @@
   });
 
   // 列表里的操作：勾选 / 取消、挪到下周、编辑、删除（带撤销）
+  document.addEventListener('click', e => {
+    $$('.td-row-menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; });
+  });
+  $('#td-body').addEventListener('keydown', e => {
+    const menu = e.target.closest('.td-row-menu[open]');
+    if (e.key === 'Escape' && menu) { menu.open = false; $('summary', menu).focus(); }
+  });
   $('#td-body').addEventListener('click', async e => {
+    const summary = e.target.closest('.td-row-menu summary');
+    if (summary) {
+      e.preventDefault();
+      const menu = summary.parentElement;
+      menu.open = !menu.open;
+      if (menu.open) {
+        const bottom = $('.tabbar').getBoundingClientRect().top || $('#view-work').getBoundingClientRect().bottom;
+        menu.classList.toggle('opens-up', summary.getBoundingClientRect().bottom + $('.td-row-actions', menu).offsetHeight > bottom);
+      }
+      return;
+    }
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const act = el.dataset.act, id = Number(el.dataset.id);
     const t = findWorkTodo(id);
     if (!t) { toast('这条待办已经不存在了'); loadWorkTodos(); return; }
+    const menu = el.closest('.td-row-menu');
+    if (menu) { menu.open = false; $('summary', menu).focus(); }
     if (act === 'edit' || act === 'edit-date') {
       openTodoEditor(t);
-      if (act === 'edit-date') $('#td-edit-done').focus();
+      $(act === 'edit-date' ? '[data-todo-date="td-edit-done"]' : '#td-edit-text').focus();
       return;
     }
     if (el.disabled) return;
@@ -1836,13 +1984,12 @@
     $('#td-edit-mode').value = t.start_date ? 'range' : t.due_date ? 'day' : 'none';
     $('#td-edit-start').value = t.start_date || '';
     $('#td-edit-due').value = t.due_date || '';
-    updateTodoSchedule($('#td-edit-form'));
     const doneDate = $('#td-edit-done');
     doneDate.disabled = !t.done;
-    doneDate.required = t.done;
     doneDate.max = t.done_date > todayStr() ? t.done_date : todayStr();
     doneDate.value = t.done_date || '';
     $('#td-edit-done-field').classList.toggle('hidden', !t.done);
+    updateTodoSchedule($('#td-edit-form'));
     $('#td-edit-err').textContent = '';
     $('#todo-editor').classList.remove('hidden');
   }

@@ -41,6 +41,9 @@
   <symbol id="i-notebook" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></symbol>
   <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
   <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="15" rx="3"/><path d="M8 3.5v4m8-4v4M4 10h16m-12 5h.1m3.9 0h.1m3.9 0h.1"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3"/></symbol>
 </svg>
 
 <!-- 登录 -->
@@ -244,30 +247,49 @@
   </div>
   </div>
   <div id="wk-todos" class="hidden">
-    <div class="td-date-bar" role="group" aria-label="按日查看待办">
-      <button type="button" class="td-filter active" id="td-today" aria-pressed="true">今天</button>
-      <button type="button" class="td-filter" id="td-tomorrow" aria-pressed="false">明天</button>
-      <input id="td-view-date" type="date" aria-label="查看指定日期的事项">
-    </div>
-    <div class="td-filters" role="group" aria-label="待办范围">
-      <button type="button" class="td-filter" data-filter="open" aria-pressed="false">还没做</button>
-      <button type="button" class="td-filter" data-filter="done" aria-pressed="false">已完成</button>
-      <button type="button" class="td-filter" data-filter="all" aria-pressed="false">全部</button>
+    <div class="td-toolbar">
+      <button type="button" id="td-calendar-open" class="td-current-date" aria-haspopup="dialog" aria-controls="td-calendar">
+        <span class="td-calendar-icon"><svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg></span>
+        <span><strong id="td-view-label"></strong><small id="td-view-weekday"></small></span>
+        <svg class="ico td-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+      </button>
+      <div class="td-view-controls">
+        <div class="td-shortcuts" role="group" aria-label="快捷日期">
+          <button type="button" id="td-today" aria-pressed="true">今天</button>
+          <button type="button" id="td-tomorrow" aria-pressed="false">明天</button>
+        </div>
+        <div class="td-scope-wrap">
+          <select id="td-scope" aria-label="待办范围">
+            <option value="day">按日</option>
+            <option value="open">还没做</option>
+            <option value="done">已完成</option>
+            <option value="all">全部</option>
+          </select>
+          <svg class="ico td-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+        </div>
+      </div>
     </div>
     <form id="td-form" class="td-form">
       <fieldset class="td-add-fields" aria-label="添加待办">
-        <div class="td-add-row">
-          <input id="td-text" placeholder="添加待办…" aria-label="待办内容" autocomplete="off" enterkeyhint="send" maxlength="200" required>
-          <button type="submit" class="btn small primary">添加</button>
-        </div>
-        <div class="td-schedule">
+        <input id="td-text" placeholder="添加待办…" aria-label="待办内容" autocomplete="off" enterkeyhint="send" maxlength="200" required>
+        <button type="button" id="td-create-schedule" class="td-schedule-toggle" aria-expanded="false" aria-controls="td-create-fields">
+          <svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg><span id="td-create-date-label">安排</span>
+        </button>
+        <button type="submit" class="btn small primary">添加</button>
+        <div id="td-create-fields" class="td-schedule hidden">
           <label>安排<select id="td-mode" data-schedule-mode>
             <option value="day">单日</option>
             <option value="range">日期范围</option>
             <option value="none">无日期</option>
           </select></label>
-          <label class="hidden" data-schedule-start>开始日期<input id="td-start" type="date" disabled></label>
-          <label data-schedule-due><span>日期</span><input id="td-due" type="date" required></label>
+          <div class="td-field hidden" data-schedule-start>
+            <span id="td-start-label">开始日期</span><input id="td-start" type="date" hidden disabled>
+            <button type="button" class="td-date-field" data-todo-date="td-start" aria-labelledby="td-start-label td-start-value" aria-haspopup="dialog"><span id="td-start-value"></span><svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg></button>
+          </div>
+          <div class="td-field" data-schedule-due>
+            <span id="td-due-label">日期</span><input id="td-due" type="date" hidden>
+            <button type="button" class="td-date-field" data-todo-date="td-due" aria-labelledby="td-due-label td-due-value" aria-haspopup="dialog"><span id="td-due-value"></span><svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg></button>
+          </div>
         </div>
       </fieldset>
       <p id="td-add-err" class="err" role="alert"></p>
@@ -505,15 +527,43 @@
           <option value="range">日期范围</option>
           <option value="none">无日期</option>
         </select></label>
-        <label class="hidden" data-schedule-start>开始日期<input id="td-edit-start" type="date" disabled></label>
-        <label data-schedule-due><span>日期</span><input id="td-edit-due" type="date" required></label>
+        <div class="td-field hidden" data-schedule-start>
+          <span id="td-edit-start-label">开始日期</span><input id="td-edit-start" type="date" hidden disabled>
+          <button type="button" class="td-date-field" data-todo-date="td-edit-start" aria-labelledby="td-edit-start-label td-edit-start-value" aria-haspopup="dialog"><span id="td-edit-start-value"></span><svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg></button>
+        </div>
+        <div class="td-field" data-schedule-due>
+          <span id="td-edit-due-label">日期</span><input id="td-edit-due" type="date" hidden>
+          <button type="button" class="td-date-field" data-todo-date="td-edit-due" aria-labelledby="td-edit-due-label td-edit-due-value" aria-haspopup="dialog"><span id="td-edit-due-value"></span><svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg></button>
+        </div>
       </div>
-      <label id="td-edit-done-field" class="hidden">完成日期<input id="td-edit-done" type="date" disabled></label>
+      <div id="td-edit-done-field" class="td-field hidden">
+        <span id="td-edit-done-label">完成日期</span><input id="td-edit-done" type="date" hidden disabled>
+        <button type="button" class="td-date-field" data-todo-date="td-edit-done" aria-labelledby="td-edit-done-label td-edit-done-value" aria-haspopup="dialog"><span id="td-edit-done-value"></span><svg class="ico" aria-hidden="true"><use href="#i-calendar"></use></svg></button>
+      </div>
       <p id="td-edit-err" class="err" role="alert"></p>
       <button type="button" class="btn block danger" id="td-edit-del">删除这条待办</button>
     </div>
   </form>
 </div>
+
+<dialog id="td-calendar" class="td-calendar" aria-labelledby="td-cal-title">
+  <div class="td-cal-head">
+    <h3 id="td-cal-title">选择日期</h3>
+    <button type="button" class="icon-btn" id="td-cal-close" aria-label="关闭日历"><svg class="ico" aria-hidden="true"><use href="#i-x"></use></svg></button>
+  </div>
+  <div class="td-cal-month">
+    <button type="button" class="icon-btn" id="td-cal-prev" aria-label="上个月"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+    <strong id="td-cal-month-label" aria-live="polite"></strong>
+    <button type="button" class="icon-btn" id="td-cal-next" aria-label="下个月"><svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+  </div>
+  <div class="td-cal-grid td-cal-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+  <div class="td-cal-grid" id="td-cal-days" role="group" aria-label="选择哪一天"></div>
+  <form id="td-cal-jump-form" class="td-cal-foot">
+    <button type="button" id="td-cal-today" class="btn small">今天</button>
+    <input id="td-view-date" type="date" aria-label="输入指定日期" min="0100-01-01" max="9999-12-31" required>
+    <button type="submit" id="td-cal-jump" class="btn small">跳转</button>
+  </form>
+</dialog>
 
 <!-- 每周工作：编辑一条记录 -->
 <div id="work-editor" class="sheet hidden">

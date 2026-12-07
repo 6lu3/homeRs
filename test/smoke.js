@@ -663,7 +663,7 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       r = await call('GET', `/api/work/todos?person=${first.id}`);
       const mine = r.body.filter(x => [t1.id, t2.id, t3.id, t4.id].includes(x.id)).map(x => x.id);
       assert(r.status === 200 && JSON.stringify(mine) === JSON.stringify([t4.id, t1.id, t2.id, t3.id]), '每周工作：还没做（默认）——有日期的按日期升序，没日期的在后');
-      assert(Object.keys(r.body[0]).sort().join() === 'done,done_date,due_date,id,text', '每周工作：待办列表项的字段');
+      assert(Object.keys(r.body[0]).sort().join() === 'done,done_date,due_date,id,start_date,text' && r.body.find(t => t.id === t1.id).start_date === '', '每周工作：待办列表项含开始日期，单日待办留空');
 
       // 勾选 / 取消
       r = await json('PUT', `/api/work/todos/${t1.id}`, { done: 'true' });
@@ -767,6 +767,54 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
       assert(r.status === 200 && r.body.empty === true && r.body.text === '', '每周工作：整周没有记录时周报为空，即使有没完成的待办');
       r = await call('GET', `/api/work/report?start=${W}&person=${smoker.id}`);
       assert(!r.body.text.includes('对接接口') && !r.body.text.includes('写方案'), '每周工作：周报不含别人的记录和待办');
+
+      // ---- 日期范围及每日清单 ----
+      const range = { person_id: first.id, text: '按期准备资料', start_date: '2040-06-04', due_date: '2040-06-06' };
+      for (const bad of [{ start_date: '2040-06-31' }, { start_date: '2040-06-07' }, { due_date: '' }]) {
+        r = await json('POST', '/api/work/todos', { ...range, ...bad });
+        assert(r.status === 400, '每周工作：无效的待办日期范围被拒绝');
+      }
+      r = await json('POST', '/api/work/todos', range);
+      assert(r.status === 200 && r.body.start_date === range.start_date && r.body.due_date === range.due_date, '每周工作：一条待办可以设定起止日期');
+      const rangeId = r.body.id; createdTodos.push(rangeId);
+      r = await json('POST', '/api/work/todos', { person_id: first.id, text: '单日安排', due_date: '2040-06-05' });
+      const singleId = r.body.id; createdTodos.push(singleId);
+      const dayPath = `/api/work/todos?person=${first.id}&filter=day`;
+      const dayTodosFor = async (date, today = '2040-06-05') => (await call('GET', `${dayPath}&date=${date}&today=${today}`)).body;
+      for (const suffix of ['', '&date=2040-06-31', '&date=2040-06-05&today=2040-06-31']) {
+        r = await call('GET', dayPath + suffix);
+        assert(r.status === 400, '每周工作：每日清单要求合法日期');
+      }
+      for (const date of ['2040-06-04', '2040-06-05', '2040-06-06']) {
+        const day = await dayTodosFor(date);
+        assert(day.filter(t => t.id === rangeId && !t.done).length === 1, `每周工作：范围包含起止日期（${date}）`);
+      }
+      const todayRows = await dayTodosFor('2040-06-05');
+      assert(todayRows.some(t => t.id === singleId) && todayRows.some(t => t.id === t4.id) && !todayRows.some(t => t.id === t2.id), '每周工作：今天含单日及逾期待办，未定日期待办不混入');
+      assert(!(await dayTodosFor('2040-06-04')).some(t => [singleId, t4.id].includes(t.id)), '每周工作：历史日期不会带入其他日期的待办');
+      assert(!(await dayTodosFor('2040-06-07')).some(t => [rangeId, singleId].includes(t.id)), '每周工作：范围外的日期没有相应待办');
+      assert((await dayTodosFor('2040-06-07', '2040-06-07')).some(t => t.id === rangeId), '每周工作：范围结束后仍未完成，出现在今天的逾期清单');
+      r = await call('GET', `/api/work/todos?person=${smoker.id}&filter=day&date=2040-06-05`);
+      assert(r.status === 200 && !r.body.some(t => t.id === rangeId), '每周工作：每日待办按人员隔离，today 可省略');
+
+      r = await json('PUT', `/api/work/todos/${rangeId}`, { due_date: '' });
+      assert(r.status === 400 && (await dayTodosFor('2040-06-06')).some(t => t.id === rangeId), '每周工作：无效的范围修改不会改动待办');
+      r = await json('PUT', `/api/work/todos/${rangeId}`, { due_date: '2040-06-07' });
+      assert(r.status === 200 && r.body.start_date === range.start_date && (await dayTodosFor('2040-06-07')).some(t => t.id === rangeId), '每周工作：延后结束日期会保留范围的起始日期');
+      r = await json('PUT', `/api/work/todos/${singleId}`, { due_date: '2040-06-06' });
+      assert(r.status === 200 && !r.body.start_date && !(await dayTodosFor('2040-06-05')).some(t => t.id === singleId) && (await dayTodosFor('2040-06-06')).some(t => t.id === singleId), '每周工作：延后单日待办会移到所选日期');
+
+      r = await json('PUT', `/api/work/todos/${rangeId}`, { done: true, done_date: '2040-06-05' });
+      assert(r.status === 200 && r.body.start_date === range.start_date && r.body.done, '每周工作：日期范围待办只需完成一次');
+      assert((await dayTodosFor('2040-06-04')).some(t => t.id === rangeId && t.done) && (await dayTodosFor('2040-06-05')).filter(t => t.id === rangeId).length === 1 && !(await dayTodosFor('2040-06-06')).some(t => t.id === rangeId), '每周工作：提前完成后保留过去的安排，且不再出现在之后');
+      r = await call('GET', `/api/work/report?start=2040-06-05&person=${first.id}`);
+      assert(r.body.text.split('\n').filter(line => line === '- 按期准备资料').length === 1, '每周工作：日期范围待办按实际完成日汇报一次');
+      r = await json('PUT', `/api/work/todos/${rangeId}`, { done_date: '2040-06-09' });
+      assert(r.status === 200 && (await dayTodosFor('2040-06-07')).some(t => t.id === rangeId && t.done) && !(await dayTodosFor('2040-06-08')).some(t => t.id === rangeId) && (await dayTodosFor('2040-06-09')).some(t => t.id === rangeId && t.done), '每周工作：逾期完成时保留排期并显示在实际完成日');
+      r = await json('PUT', `/api/work/todos/${t2.id}`, { done: true, done_date: '2040-06-09' });
+      assert(r.status === 200 && (await dayTodosFor('2040-06-09')).some(t => t.id === t2.id && t.done), '每周工作：未定日期的待办只在实际完成日显示');
+      r = await json('PUT', `/api/work/todos/${rangeId}`, { start_date: '', due_date: '' });
+      assert(r.status === 200 && !r.body.start_date && !r.body.due_date, '每周工作：可同时清除范围起止日期');
 
       // ---- 删除 ----
       r = await call('DELETE', `/api/work/entries/${e2.id}`);

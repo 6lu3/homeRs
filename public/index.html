@@ -244,15 +244,33 @@
   </div>
   </div>
   <div id="wk-todos" class="hidden">
+    <div class="td-date-bar" role="group" aria-label="按日查看待办">
+      <button type="button" class="td-filter active" id="td-today" aria-pressed="true">今天</button>
+      <button type="button" class="td-filter" id="td-tomorrow" aria-pressed="false">明天</button>
+      <input id="td-view-date" type="date" aria-label="查看指定日期的事项">
+    </div>
     <div class="td-filters" role="group" aria-label="待办范围">
-      <button type="button" class="td-filter active" data-filter="open">还没做</button>
-      <button type="button" class="td-filter" data-filter="done">已完成</button>
-      <button type="button" class="td-filter" data-filter="all">全部</button>
+      <button type="button" class="td-filter" data-filter="open" aria-pressed="false">还没做</button>
+      <button type="button" class="td-filter" data-filter="done" aria-pressed="false">已完成</button>
+      <button type="button" class="td-filter" data-filter="all" aria-pressed="false">全部</button>
     </div>
     <form id="td-form" class="td-form">
-      <input id="td-text" placeholder="添加待办…" autocomplete="off" enterkeyhint="send" maxlength="200">
-      <input id="td-due" type="date" title="待办日期（可不选）" aria-label="待办日期（可不选）">
-      <button type="submit" class="btn small primary">添加</button>
+      <fieldset class="td-add-fields" aria-label="添加待办">
+        <div class="td-add-row">
+          <input id="td-text" placeholder="添加待办…" aria-label="待办内容" autocomplete="off" enterkeyhint="send" maxlength="200" required>
+          <button type="submit" class="btn small primary">添加</button>
+        </div>
+        <div class="td-schedule">
+          <label>安排<select id="td-mode" data-schedule-mode>
+            <option value="day">单日</option>
+            <option value="range">日期范围</option>
+            <option value="none">无日期</option>
+          </select></label>
+          <label class="hidden" data-schedule-start>开始日期<input id="td-start" type="date" disabled></label>
+          <label data-schedule-due><span>日期</span><input id="td-due" type="date" required></label>
+        </div>
+      </fieldset>
+      <p id="td-add-err" class="err" role="alert"></p>
     </form>
     <div id="td-body" class="pad"></div>
   </div>
@@ -481,10 +499,17 @@
     </div>
     <div class="sheet-scroll">
       <label>内容 *<input id="td-edit-text" required maxlength="200" autocomplete="off"></label>
-      <label>待办日期（可不选）<input id="td-edit-due" type="date"></label>
-      <button type="button" class="btn small" id="td-clear-due">清除日期</button>
+      <div class="td-schedule">
+        <label>安排<select id="td-edit-mode" data-schedule-mode>
+          <option value="day">单日</option>
+          <option value="range">日期范围</option>
+          <option value="none">无日期</option>
+        </select></label>
+        <label class="hidden" data-schedule-start>开始日期<input id="td-edit-start" type="date" disabled></label>
+        <label data-schedule-due><span>日期</span><input id="td-edit-due" type="date" required></label>
+      </div>
       <label id="td-edit-done-field" class="hidden">完成日期<input id="td-edit-done" type="date" disabled></label>
-      <p id="td-edit-err" class="err"></p>
+      <p id="td-edit-err" class="err" role="alert"></p>
       <button type="button" class="btn block danger" id="td-edit-del">删除这条待办</button>
     </div>
   </form>

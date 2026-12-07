@@ -889,7 +889,7 @@ body.ha-active .tabbar { display: none; }
 .wk-completed .wk-txt { cursor: inherit; }
 .wk-completed .wk-dot { color: var(--primary-dark); }
 .wk-completed .badge { flex: none; white-space: nowrap; }
-.wk-entry.done .wk-txt { color: var(--muted); text-decoration: line-through; }
+.td-row.done .td-title { color: var(--muted); text-decoration: line-through; }
 .wk-entry .btn.small { flex: none; white-space: nowrap; }
 .wk-report-text { width: 100%; font: inherit; line-height: 1.6; }
 .wp-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -911,26 +911,35 @@ body.ha-active .tabbar { display: none; }
 .wk-tabs { display: flex; gap: 6px; padding: 4px 14px 8px; }
 .wk-tab { flex: 1; padding: 8px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; transition: all .2s ease; }
 .wk-tab.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-dark); font-weight: 600; }
-.td-filters { display: flex; gap: 6px; padding: 0 14px 8px; }
+.td-date-bar, .td-filters { display: flex; gap: 6px; padding: 0 14px 8px; }
+.td-date-bar input { width: auto; min-width: 0; flex: 1.5; }
 .td-filter { flex: 1; padding: 6px 0; border: 1px solid var(--line); border-radius: var(--radius-btn); background: var(--card); color: var(--muted); font: inherit; font-size: 13.5px; cursor: pointer; transition: all .2s ease; }
 .td-filter.active { background: var(--primary); border-color: var(--primary); color: #fff; }
-.td-form { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 10px; }
-.td-form #td-text { min-width: 0; flex: 1 1 100%; }
-.td-form #td-due { min-width: 0; flex: 1; }
-.td-form .btn { flex: none; }
+.td-form { display: grid; gap: 8px; padding: 0 14px 10px; }
+.td-add-fields { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.td-add-row { display: flex; gap: 8px; }
+.td-add-row input { min-width: 0; flex: 1; }
+.td-add-row .btn { flex: none; }
+.td-schedule { display: flex; flex-wrap: wrap; gap: 8px; }
+.td-schedule label { flex: 1 1 120px; min-width: 0; margin: 0; }
+.td-schedule select, .td-schedule input { width: 100%; min-width: 0; }
+.td-form .err { margin: 0; }
+.td-form .err:empty { display: none; }
+.sheet-scroll .td-schedule { margin-bottom: 12px; }
 .td-list { overflow: hidden; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); padding: 4px 14px; }
-.td-meta { display: inline-block; width: 100%; margin-top: 1px; color: var(--muted); font-size: 12.5px; text-decoration: none; }
+.td-meta { display: block; margin-top: 1px; color: var(--muted); font-size: 12.5px; }
 .td-overdue { margin-left: 4px; color: var(--warn); font-weight: 600; }
-.td-nodate { color: var(--muted); }
-#td-clear-due { margin-bottom: 4px; }
+@media (max-width: 400px) {
+  .td-list { padding-inline: 8px; }
+  .td-row { gap: 4px; }
+  .td-row .td-action { padding-inline: 6px; }
+}
 @media (min-width: 720px) {
   #view-work .wk-tabs, #wk-week-nav, #view-work > #wk-records, #view-work > #wk-todos { width: calc(100% - 48px); max-width: 760px; margin-right: auto; margin-left: auto; }
   #view-work .wk-tabs, #wk-week-nav { padding-right: 0; padding-left: 0; }
   /* 面板挪进容器后，里面的块不再各自居中，而是顶满容器（容器已经居中） */
   #view-work #wk-records > .wk-target, #view-work #wk-records > #wk-form, #view-work #wk-records > .pad { width: 100%; max-width: none; margin: 0; padding-right: 0; padding-left: 0; }
-  #view-work #wk-todos .td-filters, #view-work #wk-todos .td-form, #view-work #wk-todos .pad { padding-right: 0; padding-left: 0; }
-  .td-form #td-text { flex: 1 1 auto; }
-  .td-form #td-due { flex: none; }
+  #view-work #wk-todos .td-date-bar, #view-work #wk-todos .td-filters, #view-work #wk-todos .td-form, #view-work #wk-todos .pad { padding-right: 0; padding-left: 0; }
   .td-list { padding: 4px 18px; }
   .wk-tab:hover:not(.active), .td-filter:hover:not(.active) { background: var(--field-bg); color: var(--text); }
 }

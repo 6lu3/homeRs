@@ -66,6 +66,25 @@ check('全新库：不抛错，只预置一个人员「我」，没有待办；�
   initWorkSchema(db);
   eq(db.prepare('SELECT COUNT(*) AS n FROM work_people').get().n, 1);
 });
+check('日期范围迁移：已有单日待办保留原截止日期，新列可重复初始化', () => {
+  const db = oldDb();
+  db.exec(`
+    CREATE TABLE work_todos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, person_id INTEGER NOT NULL REFERENCES work_people(id) ON DELETE CASCADE,
+      text TEXT NOT NULL, due_date TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0,
+      done_date TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+    );
+    INSERT INTO work_todos(id, person_id, text, due_date, done, done_date, created_at)
+    VALUES(20, 1, '已有待办', '2032-03-04', 1, '2032-03-05', '2032-03-04T01:00:00.000Z');
+  `);
+  initWorkSchema(db);
+  const read = () => ({ ...db.prepare('SELECT start_date, due_date, done, done_date FROM work_todos WHERE id = 20').get() });
+  eq(read(), { start_date: '', due_date: '2032-03-04', done: 1, done_date: '2032-03-05' });
+  eq(db.prepare("SELECT start_date FROM work_todos WHERE text = '写方案'").get().start_date, '');
+  db.exec("UPDATE work_todos SET start_date = '2032-03-03' WHERE id = 20");
+  initWorkSchema(db);
+  eq(read(), { start_date: '2032-03-03', due_date: '2032-03-04', done: 1, done_date: '2032-03-05' });
+});
 check('迁移失败时回滚：已经搬过去的行也撤销、旧待办不被删、连接不停在事务里', () => {
   const db = oldDb();
   initWorkSchema(db);                      // 先把旧数据迁完，新表和默认数据都就位

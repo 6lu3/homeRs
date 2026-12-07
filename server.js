@@ -1282,20 +1282,34 @@ const workEntryRow = id => db.prepare('SELECT id, person_id, date, text FROM wor
 const workWeekStart = s => { try { return menu.weekStart(s); } catch (e) { throw new HttpError(400, e.message); } };
 const workEntriesBetween = (person, from, to) =>
   db.prepare('SELECT id, date, text FROM work_entries WHERE person_id = ? AND date >= ? AND date <= ? ORDER BY date, id').all(person, from, to);
-// 待办：due_date 空串 = 没选日期；done_date 未完成时恒为空串
-function workDueDate(v) {
+// 待办日期：只有 due_date 表示单日，start_date 和 due_date 都有值表示范围。
+function workOptionalDate(v) {
   if (v === undefined || v === '') return '';
   return workDate(v);
 }
+function validateWorkTodoDates(start, due) {
+  if (start && !due) throw new HttpError(400, '选了开始日期后也要选结束日期');
+  if (start > due) throw new HttpError(400, '开始日期不能晚于结束日期');
+}
+const WORK_TODO_LIST_COLUMNS = 'id, text, start_date, due_date, done, done_date';
 const workTodo = r => ({ ...r, done: !!r.done });
 const workTodoRow = id => {
-  const r = db.prepare('SELECT id, person_id, text, due_date, done, done_date FROM work_todos WHERE id = ?').get(id);
+  const r = db.prepare(`SELECT ${WORK_TODO_LIST_COLUMNS}, person_id FROM work_todos WHERE id = ?`).get(id);
   return r && workTodo(r);
 };
 const workCompletedTodosBetween = (person, from, to) => db.prepare(`
-  SELECT id, person_id, text, due_date, done, done_date FROM work_todos
+  SELECT ${WORK_TODO_LIST_COLUMNS}, person_id FROM work_todos
   WHERE person_id = ? AND done = 1 AND done_date >= ? AND done_date <= ? ORDER BY done_date, id
 `).all(person, from, to);
+const workTodosOnDay = (person, date, today) => db.prepare(`
+  SELECT ${WORK_TODO_LIST_COLUMNS} FROM work_todos
+  WHERE person_id = :person AND (
+    (:date BETWEEN COALESCE(NULLIF(start_date, ''), due_date) AND due_date AND (done = 0 OR :date <= done_date))
+    OR (done = 0 AND :date = :today AND due_date <> '' AND due_date < :today)
+    OR (done = 1 AND done_date = :date)
+  )
+  ORDER BY done, CASE WHEN done = 0 THEN due_date END, done_date DESC, id
+`).all({ person, date, today }).map(workTodo);
 const WORK_DONE_LIMIT = 200;   // 「已完成」视图最多显示最近这么多条
 
 route('GET', /^\/api\/work\/people$/, (req, res) => {
@@ -1376,12 +1390,17 @@ route('POST', /^\/api\/work\/entries\/delete$/, async (req, res) => {
   for (const id of b.ids) removed += Number(del.run(id).changes);
   json(res, 200, { removed });
 });
-// 待办（单独的清单）：可选日期，可勾选，「还没做」「已完成」「全部」三个视图
+// 待办（单独的清单）：按天、还没做、已完成、全部。
 route('GET', /^\/api\/work\/todos$/, (req, res, _m, url) => {
   const person = workPersonId(url.searchParams.get('person'));
   const filter = url.searchParams.get('filter') ?? 'open';
+  if (filter === 'day') {
+    const date = workDate(url.searchParams.get('date'));
+    const today = workDate(url.searchParams.get('today') ?? localDate());
+    return json(res, 200, workTodosOnDay(person, date, today));
+  }
   if (!['open', 'done', 'all'].includes(filter)) throw new HttpError(400, 'filter 无效');
-  const cols = 'id, text, due_date, done, done_date';
+  const cols = WORK_TODO_LIST_COLUMNS;
   // 没完成的：有日期的按日期升序（同日按 id），没日期的排在后面（按 id）
   const open = () => db.prepare(`SELECT ${cols} FROM work_todos WHERE person_id = ? AND done = 0 ORDER BY (due_date = ''), due_date, id`).all(person).map(workTodo);
   // 已完成的：按完成日期倒序，最多 WORK_DONE_LIMIT 条
@@ -1391,13 +1410,14 @@ route('GET', /^\/api\/work\/todos$/, (req, res, _m, url) => {
 route('POST', /^\/api\/work\/todos$/, async (req, res) => {
   const b = (await readJson(req)) || {};
   const person = workPersonId(b.person_id);
-  const text = workText(b.text), due = workDueDate(b.due_date);
+  const text = workText(b.text), start = workOptionalDate(b.start_date), due = workOptionalDate(b.due_date);
+  validateWorkTodoDates(start, due);
   // done / done_date 只用于「撤销删除」时原样恢复；done_date 缺省取服务器日期，未完成时强制清空
   if (b.done !== undefined && typeof b.done !== 'boolean') throw new HttpError(400, 'done 应为 true 或 false');   // 和 PUT 一致，不悄悄当成 false
   const done = b.done === true;
   const doneDate = done ? (b.done_date === undefined || b.done_date === '' ? localDate() : workDate(b.done_date)) : '';
-  const id = db.prepare('INSERT INTO work_todos(person_id, text, due_date, done, done_date, created_at) VALUES(?, ?, ?, ?, ?, ?)')
-    .run(person, text, due, done ? 1 : 0, doneDate, new Date().toISOString()).lastInsertRowid;
+  const id = db.prepare('INSERT INTO work_todos(person_id, text, start_date, due_date, done, done_date, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)')
+    .run(person, text, start, due, done ? 1 : 0, doneDate, new Date().toISOString()).lastInsertRowid;
   json(res, 200, workTodoRow(id));
 });
 route('PUT', /^\/api\/work\/todos\/(\d+)$/, async (req, res, [id]) => {
@@ -1406,7 +1426,9 @@ route('PUT', /^\/api\/work\/todos\/(\d+)$/, async (req, res, [id]) => {
   if (!cur) throw new HttpError(404, '待办不存在');
   const next = { ...cur };
   if (b.text !== undefined) next.text = workText(b.text);
-  if (b.due_date !== undefined) next.due_date = workDueDate(b.due_date);   // 传空串 = 清除日期；不传 = 不变
+  if (b.start_date !== undefined) next.start_date = workOptionalDate(b.start_date);
+  if (b.due_date !== undefined) next.due_date = workOptionalDate(b.due_date);
+  validateWorkTodoDates(next.start_date, next.due_date);
   if (b.done !== undefined) {
     if (typeof b.done !== 'boolean') throw new HttpError(400, 'done 应为 true 或 false');
     if (b.done) {
@@ -1420,7 +1442,8 @@ route('PUT', /^\/api\/work\/todos\/(\d+)$/, async (req, res, [id]) => {
     if (!cur.done) throw new HttpError(400, '只有已完成的待办可以修改完成日期');
     next.done_date = workDate(b.done_date);
   }
-  db.prepare('UPDATE work_todos SET text = ?, due_date = ?, done = ?, done_date = ? WHERE id = ?').run(next.text, next.due_date, next.done ? 1 : 0, next.done_date, id);
+  db.prepare('UPDATE work_todos SET text = ?, start_date = ?, due_date = ?, done = ?, done_date = ? WHERE id = ?')
+    .run(next.text, next.start_date, next.due_date, next.done ? 1 : 0, next.done_date, id);
   json(res, 200, workTodoRow(id));
 });
 route('DELETE', /^\/api\/work\/todos\/(\d+)$/, (req, res, [id]) => {

@@ -7,6 +7,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { resolveConfig, createChatService } = require('../lib/chat');
 
 const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CHAT_|REPORT_|RECEIPT_)/.test(key)));
 const connect = async server => {
@@ -35,7 +36,7 @@ async function start(t, opts = {}) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'home-chat-'));
   const mock = http.createServer((req, res) => {
     (async () => {
-      const body = await readJson(req);
+      const body = req.method === 'GET' ? null : await readJson(req);
       if (opts.provider) return opts.provider(req, res, body);
       sse(res, [{ choices: [{ delta: { content: '你好' } }] }, '[DONE]']);
     })().catch(() => res.destroy());
@@ -249,4 +250,104 @@ test('支持 Anthropic 流和兼容接口的普通 JSON 回复', async t => {
   assert.deepEqual(await ndjson(await post(cookie, { ...question, model: 'json' })), [
     { type: 'delta', text: '整段回答' }, { type: 'done' },
   ]);
+});
+
+test('仅配置中转站地址与 key，自动列出全部模型并校验选中的真实模型名', async t => {
+  const listed = [
+    'vendor/long-' + 'x'.repeat(150),
+    ...Array.from({ length: 30 }, (_, i) => 'vendor/model-' + i),
+  ];
+  const requests = [];
+  const { base, login, post } = await start(t, {
+    env: origin => ({ CHAT_API_URL: origin, CHAT_API_KEY: 'relay-secret' }),
+    provider(req, res, body) {
+      requests.push({ method: req.method, path: req.url, authorization: req.headers.authorization, body });
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ data: [...listed.map(id => ({ id })), { id: listed[0] }] }));
+      }
+      sse(res, [{ choices: [{ delta: { content: '已接入' } }] }, '[DONE]']);
+    },
+  });
+  assert.equal((await fetch(base + '/api/chat/status?refresh=1')).status, 401);
+  assert.equal(requests.length, 0);
+  const cookie = await login();
+  const getStatus = path => fetch(base + path, { headers: { cookie } }).then(res => res.json());
+  const [status, otherStatus] = await Promise.all([getStatus('/api/chat/status'), getStatus('/api/chat/status?refresh=1')]);
+  assert.equal(status.enabled, true);
+  assert.equal(status.autoModels, true);
+  assert.deepEqual(status.models.map(row => row.label).sort(), [...listed].sort());
+  assert.deepEqual(status.models, otherStatus.models);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0], { method: 'GET', path: '/v1/models', authorization: 'Bearer relay-secret', body: null });
+  assert.doesNotMatch(JSON.stringify(status), /relay-secret/);
+  const selected = status.models.find(row => row.label === listed[0]);
+  assert.ok(selected);
+  assert.equal((await post(cookie, { ...question, model: 'unknown' })).status, 400);
+  assert.deepEqual(await ndjson(await post(cookie, { ...question, model: selected.id })), [
+    { type: 'delta', text: '已接入' }, { type: 'done' },
+  ]);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].path, '/v1/chat/completions');
+  assert.equal(requests[1].authorization, 'Bearer relay-secret');
+  assert.equal(requests[1].body.model, listed[0]);
+  await getStatus('/api/chat/status?refresh=1');
+  assert.equal(requests.length, 2);
+});
+
+test('自动模型地址、缓存、主动刷新和错误恢复', async () => {
+  let now = 1;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'home-chat-model-cache-'));
+  try {
+    let config = { url: 'https://relay.example/api/v1/chat/completions/', key: 'relay-secret' };
+    let failure = true, count = 0;
+    let data = [{ id: 'old/model' }];
+    const chat = createChatService({
+      getConfig: () => resolveConfig(config, {}, {}),
+      dataDir, now: () => now, log() {},
+      fetchImpl: async (url, options) => {
+        count++;
+        assert.equal(url, 'https://relay.example/api/v1/models');
+        assert.equal(options.method, 'GET');
+        assert.equal(options.headers.authorization, 'Bearer relay-secret');
+        assert.equal(options.redirect, 'error');
+        if (failure) return new Response('relay-secret 详细错误', { status: 401 });
+        return Response.json({ data });
+      },
+    });
+    let status = await chat.status();
+    assert.equal(status.enabled, false);
+    assert.equal(status.autoModels, true);
+    assert.match(status.problem, /key/i);
+    assert.doesNotMatch(JSON.stringify(status), /relay-secret|详细错误/);
+    assert.equal(count, 1);
+    failure = false;
+    assert.equal((await chat.status({ refresh: true })).enabled, false);
+    assert.equal(count, 1);
+    now += 10000;
+    status = await chat.status({ refresh: true });
+    assert.equal(status.enabled, true);
+    assert.deepEqual(status.models.map(row => row.label), ['old/model']);
+    assert.equal(count, 2);
+    data = [{ id: 'new/model' }];
+    now += 10000;
+    assert.deepEqual((await chat.status()).models.map(row => row.label), ['old/model']);
+    assert.equal(count, 2);
+    assert.deepEqual((await chat.status({ refresh: true })).models.map(row => row.label), ['new/model']);
+    assert.equal(count, 3);
+    failure = true;
+    now += 600000;
+    status = await chat.status();
+    assert.deepEqual(status.models.map(row => row.label), ['new/model']);
+    assert.ok(status.warning);
+    assert.equal(count, 4);
+    config = { ...config, models: [] };
+    assert.equal((await chat.status()).enabled, false);
+    assert.equal(count, 4);
+    config = { ...config, models: undefined, format: 'anthropic' };
+    assert.equal((await chat.status()).enabled, false);
+    assert.equal(count, 4);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });

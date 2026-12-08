@@ -1590,7 +1590,9 @@ const chat = createChatService({
   getConfig: () => resolveChatConfig(config.chat, process.env, reportCfg()),
   dataDir: DATA_DIR,
 });
-route('GET', /^\/api\/chat\/status$/, (req, res) => json(res, 200, chat.status()));
+route('GET', /^\/api\/chat\/status$/, async (req, res, _m, url) => {
+  json(res, 200, await chat.status({ refresh: url.searchParams.get('refresh') === '1' }));
+});
 route('POST', /^\/api\/chat\/respond$/, async (req, res) => {
   const ct = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (ct !== 'application/json') throw new HttpError(415, '问答请求需要 JSON 格式');

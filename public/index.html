@@ -173,11 +173,14 @@
       <form id="chat-form">
         <textarea id="chat-text" aria-label="输入问题" placeholder="输入你的问题…" rows="1" maxlength="8000" dir="auto"></textarea>
         <div class="chat-composer-actions">
-          <label class="chat-model-picker">
+          <div class="chat-model-picker">
             <span>模型</span>
             <select id="chat-model" aria-label="回答模型" disabled><option value="">正在读取…</option></select>
-            <svg class="ico" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
-          </label>
+            <svg class="ico chat-model-chevron" id="chat-model-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+            <button type="button" id="chat-model-open" class="hidden" aria-label="选择回答模型" aria-haspopup="dialog" aria-controls="chat-model-dialog">
+              <span id="chat-selected-model">正在读取…</span><svg class="ico" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+            </button>
+          </div>
           <div class="chat-send-actions">
             <button type="button" id="chat-asr" class="chat-icon asr-btn hidden" data-asr="chat" title="语音输入" aria-label="语音输入"><svg class="ico" aria-hidden="true"><use href="#i-mic"></use></svg><span class="asr-sec"></span></button>
             <button type="submit" id="chat-send" class="chat-icon chat-primary" title="发送问题" aria-label="发送问题" disabled><svg class="ico" aria-hidden="true"><use href="#i-send-up"></use></svg></button>
@@ -189,6 +192,16 @@
     </div>
   </div>
   <dialog id="chat-history-dialog" aria-label="对话历史"></dialog>
+  <dialog id="chat-model-dialog" aria-labelledby="chat-model-title">
+    <div class="chat-model-dialog-head">
+      <h2 id="chat-model-title">选择模型</h2>
+      <button type="button" id="chat-model-refresh" class="hidden">刷新模型</button>
+      <button type="button" class="chat-icon" id="chat-model-close" aria-label="关闭模型列表"><svg class="ico" aria-hidden="true"><use href="#i-x"></use></svg></button>
+    </div>
+    <input type="search" id="chat-model-search" placeholder="搜索模型名称" aria-label="搜索模型名称" autocomplete="off" spellcheck="false">
+    <p id="chat-model-status" role="status" aria-atomic="true"></p>
+    <div id="chat-model-list" aria-label="可用模型"></div>
+  </dialog>
 </section>
 
 <!-- 日常工具 -->

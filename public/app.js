@@ -61,7 +61,7 @@
     if (res.status === 401 && !url.endsWith('/api/login')) { showLogin(); throw new Error('请先登录'); }
     const ct = res.headers.get('content-type') || '';
     const body = ct.includes('json') ? await res.json() : await res.text();
-    if (!res.ok) throw new Error(body.error || body || res.statusText);
+    if (!res.ok) throw Object.assign(new Error(body.error || body || res.statusText), { status: res.status });
     return body;
   }
   const postJson = (url, data, method = 'POST') => api(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
@@ -157,7 +157,7 @@
 
   // ---------- 登录 ----------
   function showLogin() {
-    if (state.view === 'ha' || state.view === 'chat') switchView('items');
+    if (['ha', 'chat', 'fitness'].includes(state.view)) switchView('items');
     asrAbort();
     $('#login').classList.remove('hidden');
     $('#app').classList.add('hidden');
@@ -581,6 +581,7 @@
   $$('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
   function switchView(view) {
     if (state.view === 'study') flushEpisodeSaves();
+    if (state.view === 'fitness') fitnessView.leave();
     const leavingHa = state.view === 'ha' && view !== 'ha';
     const leavingChat = state.view === 'chat' && view !== 'chat';
     if (leavingHa) stopHa();
@@ -621,6 +622,7 @@
     if (view === 'shopping') { $('#view-shopping').classList.remove('hidden'); renderShopping(); }
     if (view === 'tools') $('#view-tools').classList.remove('hidden');
     if (view === 'menu') { $('#view-menu').classList.remove('hidden'); enterMenu(); }
+    if (view === 'fitness') { $('#view-fitness').classList.remove('hidden'); fitnessView.enter(); }
     if (view === 'study') { $('#view-study').classList.remove('hidden'); enterStudy(); }
     if (view === 'work') { $('#view-work').classList.remove('hidden'); enterWork(); }
   }
@@ -637,6 +639,11 @@
   const todayStr = () => fmtLocalDate(new Date());
   function mondayOf(s) { const d = parseLocalDate(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return fmtLocalDate(d); }
   const mdLabel = s => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
+  const fitnessView = FitnessView.create($('#view-fitness'), {
+    api, postJson, askConfirm, toast, esc, ICO, todayStr, mondayOf, mdLabel, addDaysStr,
+    openMenu(start) { menuState.start = start; switchView('menu'); },
+  });
+  $('#fit-back').addEventListener('click', () => switchView('tools'));
 
   function renderMenuWeek() {
     const w = menuState.week;
@@ -2367,7 +2374,7 @@
       <div class="home-shortcuts">
         <button type="button" class="home-tools" data-go="ha"><span class="tool-ico">${ICO('smart-home')}</span><span class="tool-txt"><b>智能家居</b><span>查看与控制家中设备</span></span>${ICO('chevron-right')}</button>
         <button type="button" class="home-tools" data-go="chat"><span class="tool-ico">${ICO('chat')}</span><span class="tool-txt"><b>AI 问答</b><span>打字或语音提问</span></span>${ICO('chevron-right')}</button>
-        <button type="button" class="home-tools" data-go="tools"><span class="tool-ico">${ICO('wrench')}</span><span class="tool-txt"><b>日常工具</b><span>菜单、学习与工作</span></span>${ICO('chevron-right')}</button>
+        <button type="button" class="home-tools" data-go="tools"><span class="tool-ico">${ICO('wrench')}</span><span class="tool-txt"><b>日常工具</b><span>菜单、饮食与锻炼、学习与工作</span></span>${ICO('chevron-right')}</button>
       </div>
       ${d.expiring.length ? `<section class="home-block home-expiring"><h3>${ICO('clock')}快到期 / 已过期</h3><div class="home-list">${expiring}</div></section>` : ''}
       ${d.low.length ? `<section class="home-block home-low"><h3>${ICO('cart')}库存不足</h3><div class="home-list">${low}</div></section>` : ''}

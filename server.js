@@ -206,6 +206,16 @@ if (!db.prepare('SELECT 1 FROM study_members LIMIT 1').get()) {
 }
 db.prepare('UPDATE study_plans SET member_id = (SELECT id FROM study_members ORDER BY sort, id LIMIT 1) WHERE member_id = 0').run();
 db.exec('CREATE INDEX IF NOT EXISTS idx_study_plans_member ON study_plans(member_id)');
+// 饮食与锻炼沿用家庭成员。每周只存一份目标、食材、训练与勾选快照。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS fitness_weeks (
+    member_id INTEGER NOT NULL REFERENCES study_members(id) ON DELETE CASCADE,
+    start TEXT NOT NULL,
+    version TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    PRIMARY KEY (member_id, start)
+  );
+`);
 // 学习项的可选总集数（0 = 未启用）与每天「学到第几集」的记录；列同样靠 ALTER 补上
 if (!db.prepare('PRAGMA table_info(study_items)').all().some(c => c.name === 'total_episodes')) {
   db.exec('ALTER TABLE study_items ADD COLUMN total_episodes INTEGER NOT NULL DEFAULT 0');
@@ -809,6 +819,18 @@ route('GET', /^\/api\/menu\/week$/, (req, res, _m, url) => {
   }
   json(res, 200, { start, end, days });
 });
+// 调用者开启事务。普通编辑先移除旧餐，复制个人计划时只填空餐。
+function insertMenuMeal(date, meal, dishes) {
+  const row = db.prepare('INSERT INTO menu_meals(date, meal) VALUES(?, ?) ON CONFLICT(date, meal) DO NOTHING').run(date, meal);
+  if (!row.changes) return false;
+  const insDish = db.prepare('INSERT INTO menu_dishes(meal_id, name, sort) VALUES(?, ?, ?)');
+  const insIng = db.prepare('INSERT INTO menu_ingredients(dish_id, name, item_id, quantity, unit) VALUES(?, ?, ?, ?, ?)');
+  dishes.forEach((d, i) => {
+    const dishId = insDish.run(row.lastInsertRowid, d.name, i).lastInsertRowid;
+    for (const g of d.ings) insIng.run(dishId, g.name, g.item_id, g.quantity, g.unit);
+  });
+  return true;
+}
 route('PUT', /^\/api\/menu\/meal$/, async (req, res) => {
   const b = (await readJson(req)) || {};
   const date = menuDate(b.date);
@@ -837,15 +859,7 @@ route('PUT', /^\/api\/menu\/meal$/, async (req, res) => {
   db.exec('BEGIN');
   try {
     db.prepare('DELETE FROM menu_meals WHERE date = ? AND meal = ?').run(date, b.meal);
-    if (clean.length) {
-      const mealId = db.prepare('INSERT INTO menu_meals(date, meal) VALUES(?, ?)').run(date, b.meal).lastInsertRowid;
-      const insDish = db.prepare('INSERT INTO menu_dishes(meal_id, name, sort) VALUES(?, ?, ?)');
-      const insIng = db.prepare('INSERT INTO menu_ingredients(dish_id, name, item_id, quantity, unit) VALUES(?, ?, ?, ?, ?)');
-      clean.forEach((d, i) => {
-        const dishId = insDish.run(mealId, d.name, i).lastInsertRowid;
-        for (const g of d.ings) insIng.run(dishId, g.name, g.item_id, g.quantity, g.unit);
-      });
-    }
+    if (clean.length) insertMenuMeal(date, b.meal, clean);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   const meal = db.prepare('SELECT id FROM menu_meals WHERE date = ? AND meal = ?').get(date, b.meal);
@@ -1134,6 +1148,66 @@ route('PUT', /^\/api\/study\/progress$/, async (req, res) => {
   const dates = checkedByItem([item.id]).get(item.id);
   const p = study.progress(item, dates, date, localDate());
   json(res, 200, { item_id: item.id, date, checked: dates.includes(date), done: p.done, missed: p.missed, ...episodeFields(item, progressRecords([item.id]).get(item.id), date, p) });
+});
+
+// ---------- 饮食与锻炼 ----------
+const fitness = require('./public/fitness');
+const fitnessRow = db.prepare('SELECT plan, version FROM fitness_weeks WHERE member_id = ? AND start = ?');
+const fitnessConflict = () => new HttpError(409, '这周的计划已在其他页面变更，请刷新后再试');
+route('GET', /^\/api\/fitness\/week$/, (req, res, _m, url) => {
+  const member = studyMemberId(url.searchParams.get('member'));
+  const start = menuWeekStart(url.searchParams.get('start'));
+  const row = fitnessRow.get(member, start);
+  // 空白周只沿用此前最近一周的设置，不复制勾选。
+  const previous = !row && db.prepare('SELECT plan FROM fitness_weeks WHERE member_id = ? AND start < ? ORDER BY start DESC LIMIT 1').get(member, start);
+  json(res, 200, {
+    start, version: row?.version ?? null, plan: row ? JSON.parse(row.plan) : null,
+    settings: previous ? JSON.parse(previous.plan).settings : null,
+  });
+});
+route('PUT', /^\/api\/fitness\/week$/, async (req, res) => {
+  const b = (await readJson(req)) || {};
+  const member = studyMemberId(b.member), start = menuWeekStart(b.start);
+  let plan;
+  try { plan = fitness.cleanPlan(b.plan); } catch (e) { throw new HttpError(400, e.message); }
+  const version = crypto.randomUUID();
+  if (b.version !== null && typeof b.version !== 'string') throw new HttpError(400, '请提供计划版本');
+  const result = b.version === null
+    ? db.prepare('INSERT INTO fitness_weeks(member_id, start, version, plan) VALUES(?, ?, ?, ?) ON CONFLICT DO NOTHING')
+      .run(member, start, version, JSON.stringify(plan))
+    : db.prepare('UPDATE fitness_weeks SET version = ?, plan = ? WHERE member_id = ? AND start = ? AND version = ?')
+      .run(version, JSON.stringify(plan), member, start, b.version);
+  if (!result.changes) throw fitnessConflict();
+  json(res, 200, { plan, version });
+});
+route('DELETE', /^\/api\/fitness\/week$/, async (req, res) => {
+  const b = (await readJson(req)) || {};
+  const member = studyMemberId(b.member), start = menuWeekStart(b.start);
+  if (typeof b.version !== 'string') throw new HttpError(400, '请提供计划版本');
+  const result = db.prepare('DELETE FROM fitness_weeks WHERE member_id = ? AND start = ? AND version = ?').run(member, start, b.version);
+  if (!result.changes) throw fitnessConflict();
+  json(res, 200, { ok: true });
+});
+route('POST', /^\/api\/fitness\/menu$/, async (req, res) => {
+  const b = (await readJson(req)) || {};
+  const member = studyMemberId(b.member), start = menuWeekStart(b.start);
+  if (start < menu.purgeBefore(localDate())) throw new HttpError(400, '该周已超出每周菜单的保留期限');
+  let added = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const row = fitnessRow.get(member, start);
+    if (!row || row.version !== b.version) throw fitnessConflict();
+    JSON.parse(row.plan).days.forEach((day, i) => {
+      const date = menu.addDays(start, i);
+      MEALS.forEach((meal, j) => {
+        const { name, foods } = day.meals[j];
+        const ings = foods.map(f => ({ name: fitness.foods[f.id].name, item_id: null, quantity: f.grams, unit: '克' }));
+        if (insertMenuMeal(date, meal, [{ name, ings }])) added++;
+      });
+    });
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  json(res, 200, { added });
 });
 
 // 买回来了：数量补到最低库存（或指定数量）

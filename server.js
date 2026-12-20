@@ -889,10 +889,10 @@ route('POST', /^\/api\/menu\/purchase\/preview$/, async (req, res) => {
   const start = menuWeekStart(b.start);
   const rows = weekMeals(start, menu.addDays(start, 6));
   const byMeal = dishesOfMeals(rows.map(r => r.id));
-  const dishes = rows.flatMap(r => byMeal.get(r.id) || []);
-  const items = db.prepare("SELECT id, name, quantity, unit FROM items WHERE deleted_at = ''").all();
+  const dishes = rows.flatMap(r => (byMeal.get(r.id) || []).map(d => ({ ...d, date: r.date })));
+  const items = db.prepare("SELECT id, name, quantity, unit, expires_at FROM items WHERE deleted_at = ''").all();
   const shopping = db.prepare('SELECT name FROM shopping_extra WHERE done = 0').all();
-  const out = menu.computePurchase({ dishes, items, shopping });
+  const out = menu.computePurchase({ dishes, items, shopping, today: localDate() });
   for (const k of Object.keys(out)) for (const line of out[k]) line.note = menu.buildNote(line);
   json(res, 200, out);
 });
@@ -1191,17 +1191,20 @@ route('DELETE', /^\/api\/fitness\/week$/, async (req, res) => {
 route('POST', /^\/api\/fitness\/menu$/, async (req, res) => {
   const b = (await readJson(req)) || {};
   const member = studyMemberId(b.member), start = menuWeekStart(b.start);
-  if (start < menu.purgeBefore(localDate())) throw new HttpError(400, '该周已超出每周菜单的保留期限');
+  const today = localDate();
+  if (start < menu.purgeBefore(today)) throw new HttpError(400, '该周已超出每周菜单的保留期限');
   let added = 0;
   db.exec('BEGIN IMMEDIATE');
   try {
     const row = fitnessRow.get(member, start);
     if (!row || row.version !== b.version) throw fitnessConflict();
+    const items = db.prepare("SELECT id, name, quantity, expires_at FROM items WHERE deleted_at = '' AND quantity > 0").all();
     JSON.parse(row.plan).days.forEach((day, i) => {
       const date = menu.addDays(start, i);
+      const links = fitness.stockLinks(items, date > today ? date : today);
       MEALS.forEach((meal, j) => {
         const { name, foods } = day.meals[j];
-        const ings = foods.map(f => ({ name: fitness.foods[f.id].name, item_id: null, quantity: f.grams, unit: '克' }));
+        const ings = foods.map(f => ({ name: fitness.foods[f.id].name, item_id: links.get(f.id) ?? null, quantity: f.grams, unit: '克' }));
         if (insertMenuMeal(date, meal, [{ name, ings }])) added++;
       });
     });

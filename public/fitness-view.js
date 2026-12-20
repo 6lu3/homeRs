@@ -5,10 +5,16 @@ function createFitnessView(view, helpers) {
   const { api, postJson, askConfirm, toast, esc, ICO, todayStr, mondayOf, mdLabel, addDaysStr, openMenu } = helpers;
   const $ = selector => view.querySelector(selector);
   const content = $('#fit-content'), member = $('#fit-member'), editor = $('#fit-editor');
+  const picker = $('#fit-picker');
   const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
   const meals = ['早餐', '午餐', '晚餐', '加餐'];
   const endpoint = '/api/fitness/week';
   let seq = 0, busy = false, week, start, index, editing;
+  let items, preferences, draft, picking;
+  const stockModes = { prefer: '优先用库存', only: '只用库存', ignore: '不限库存' };
+  const pickLabels = { likedFoods: '喜欢', excludedFoods: '不吃' };
+  const readStock = () => api('/api/items', { cache: 'no-store' }).catch(() => null);
+  const stockOn = date => Fitness.stockFoods(items || [], date > todayStr() ? date : todayStr());
   const selectedDate = () => addDaysStr(start, index);
   const key = () => ({ start, member: Number(member.value), version: week.version });
   const options = (items, current) => Object.entries(items).map(([value, label]) =>
@@ -19,6 +25,9 @@ function createFitnessView(view, helpers) {
   function leave() {
     seq++;
     if (editor.open) editor.close();
+    if (picker.open) picker.close();
+    items = preferences = draft = null;
+    $('#fit-pick-list').replaceChildren();
     week = editing = null;
     content.replaceChildren();
     $('#fit-fields').replaceChildren();
@@ -67,9 +76,10 @@ function createFitnessView(view, helpers) {
     content.textContent = '正在读取本周计划…';
     setBusy(true);
     try {
-      const result = await api(`${endpoint}?member=${member.value}&start=${start}`);
+      const [result, inventory] = await Promise.all([api(`${endpoint}?member=${member.value}&start=${start}`), readStock()]);
       if (id !== seq) return;
       week = result;
+      items = inventory;
       render();
     } catch (err) {
       if (id === seq) loadError(err);
@@ -122,12 +132,14 @@ function createFitnessView(view, helpers) {
   function setup() {
     const saved = week.plan?.settings || week.settings;
     const initial = saved || { goal: 'maintain', diet: 'mixed', sessions: 3, equipment: 'home' };
+    preferences = { likedFoods: new Set(initial.likedFoods), excludedFoods: new Set(initial.excludedFoods) };
     const choice = (name, values, selected) => `<div class="fit-choice">${Object.entries(values).map(([k, label]) =>
       `<label><input type="radio" name="${name}" value="${k}" ${selected === k ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>`;
     const number = (name, label, min, max, step, value = '', placeholder = '') =>
       `<label>${label}<input name="${name}" type="number" inputmode="${step === 1 ? 'numeric' : 'decimal'}" min="${min}" max="${max}"
         step="${step}" value="${value}" placeholder="${placeholder}" ${name === 'protein' ? '' : 'required'}></label>`;
     content.innerHTML = `<form id="fit-form" class="fit-grid" autocomplete="off">
+      <div>
       <section class="fit-card">
         <h3>${ICO('activity')}每日目标</h3>
         ${choice('goal', Fitness.goals, initial.goal)}
@@ -154,15 +166,31 @@ function createFitnessView(view, helpers) {
         </fieldset>
         <div id="fit-estimate" aria-live="polite"></div>
       </section>
-      <div>
-        <section class="fit-card">
-          <h3>${ICO('calendar')}一周安排</h3>
-          <label>饮食偏好<select name="diet">${options({ mixed: '荤素搭配', vegetarian: '蛋奶素' }, initial.diet)}</select></label>
+        <section class="fit-card fit-sessions">
+          <h3>${ICO('dumbbell')}训练安排</h3>
           <div class="fit-pair">
             <label>锻炼频率<select name="sessions">${options({ 1: '每周 1 次', 2: '每周 2 次', 3: '每周 3 次', 4: '每周 4 次', 5: '每周 5 次' }, initial.sessions)}</select></label>
             <label>可用器材<select name="equipment">${options({ home: '徒手', dumbbell: '有哑铃' }, initial.equipment)}</select></label>
           </div>
-          <p class="fit-note">每天安排三餐和一次加餐，训练与休息按周分配。生成后可以单独调整。</p>
+        </section>
+      </div>
+      <div>
+        <section class="fit-card">
+          <h3>${ICO('utensils')}本周吃什么</h3>
+          <label>饮食偏好<select name="diet">${options({ mixed: '荤素搭配', vegetarian: '蛋奶素' }, initial.diet)}</select></label>
+          <fieldset>
+            <legend>菜单安排</legend>
+            ${choice('mealMode', { rotate: '每天轮换', fixed: '每天固定' }, initial.mealMode || 'rotate')}
+          </fieldset>
+          <fieldset>
+            <legend>库存搭配</legend>
+            ${choice('stockMode', stockModes, initial.stockMode || 'prefer')}
+          </fieldset>
+          <div class="fit-stock" id="fit-stock" aria-live="polite"></div>
+          <div class="fit-line fit-pick-label"><b>食材喜好</b>${button('pick-foods', '选择食材 ' + ICO('chevron-right'), 'btn small')}</div>
+          <div id="fit-preferences"></div>
+          <label class="fit-check"><input name="onlyLiked" type="checkbox" ${initial.onlyLiked ? 'checked' : ''}>只用喜欢的食材</label>
+          <p class="fit-note" id="fit-rules"></p>
           <p class="fit-note">目标、计划与打卡保存在本站。持有家庭密码的成员均可查看、修改。</p>
           <p class="err" role="alert" id="fit-form-error"></p>
           <div class="fit-actions">
@@ -176,10 +204,106 @@ function createFitnessView(view, helpers) {
     </form>`;
     const form = $('#fit-form');
     form.addEventListener('input', updateEstimate);
+    form.addEventListener('change', e => {
+      if (['stockMode', 'mealMode', 'diet', 'onlyLiked'].includes(e.target.name)) updatePreferences();
+    });
     form.addEventListener('submit', generate);
+    updatePreferences();
     updateEstimate();
     view.scrollTop = 0;
   }
+
+  function setupStock() {
+    const fields = $('#fit-form').elements;
+    return stockOn(fields.mealMode.value === 'fixed' ? addDaysStr(start, 6) : start);
+  }
+
+  function updatePreferences() {
+    const fields = $('#fit-form').elements;
+    const stock = setupStock(), choices = Fitness.foodChoices(fields.diet.value);
+    const available = choices.filter(id => stock.has(id));
+    const fixed = fields.mealMode.value === 'fixed';
+    const summary = ids => ids.slice(0, 6).map(id => Fitness.foods[id].name).join('、') + (ids.length > 6 ? '等' : '');
+    $('#fit-stock').innerHTML = !items ? '库存读取失败，生成时将重试。'
+      : `<b>${fixed ? '整周可用' : '在库食材'} · ${available.length} 种</b>
+        <div>${available.length ? summary(available) : '暂无匹配食材，可按喜好生成。'}</div>
+        <small>按名称和到期日匹配，不核算余量，不扣库存。</small>`;
+    $('#fit-preferences').innerHTML = Object.entries(pickLabels).map(([key, label]) => {
+      const ids = [...preferences[key]].filter(id => choices.includes(id));
+      return `<div><b>${label} ${ids.length}</b><span>${summary(ids) || (key === 'likedFoods' ? '不限食材' : '暂无忌口')}</span></div>`;
+    }).join('');
+    const rules = [fixed ? '七天重复同一套三餐和加餐。' : '按可选食材轮换三餐和加餐。'];
+    if (fields.stockMode.value === 'prefer') rules.push('库存缺少的类别会用其他食材补齐。');
+    if (fields.onlyLiked.checked || fields.stockMode.value === 'only') rules.push('至少需有主食、蛋白质来源和蔬菜各一种。');
+    else rules.push('优先搭配喜欢的食材，排除不吃的食材。');
+    $('#fit-rules').textContent = rules.join('');
+    $('#fit-form-error').textContent = '';
+  }
+
+  // 弹窗内用独立副本，取消后原选择和表单都保持不变。
+  function openPicker() {
+    draft = { likedFoods: new Set(preferences.likedFoods), excludedFoods: new Set(preferences.excludedFoods) };
+    picking = 'likedFoods';
+    $('#fit-search').value = '';
+    $('#fit-in-stock').checked = false;
+    $('#fit-in-stock').disabled = !items;
+    renderPicker();
+    picker.showModal();
+    $('#fit-pick-list').scrollTop = 0;
+  }
+
+  function renderPicker() {
+    const diet = $('#fit-form').elements.diet.value;
+    const stock = setupStock(), choices = Fitness.foodChoices(diet);
+    const matches = new Set(Fitness.foodChoices(diet, $('#fit-search').value));
+    const filtered = $('#fit-in-stock').checked;
+    for (const tab of picker.querySelectorAll('[data-pick]')) {
+      const key = tab.dataset.pick;
+      tab.setAttribute('aria-pressed', String(key === picking));
+      tab.textContent = pickLabels[key] + ' ' + choices.filter(id => draft[key].has(id)).length;
+    }
+    $('#fit-pick-clear').textContent = '清空' + pickLabels[picking];
+    const list = $('#fit-pick-list');
+    const focused = document.activeElement?.dataset.food;
+    list.innerHTML = Fitness.foodGroups.map(group => {
+      const ids = group.ids.filter(id => matches.has(id) && (!filtered || stock.has(id)));
+      if (!ids.length) return '';
+      return `<section><h4>${group.name}</h4><div class="fit-pick-grid">${ids.map(id => {
+        const kind = draft.likedFoods.has(id) ? 'likedFoods' : draft.excludedFoods.has(id) ? 'excludedFoods' : '';
+        const mark = kind ? pickLabels[kind] : '';
+        const label = Fitness.foods[id].name;
+        return `<button type="button" data-food="${id}" data-kind="${kind}" aria-pressed="${kind === picking}"
+          aria-label="${label}${mark ? '，' + mark : ''}${stock.has(id) ? '，有库存' : ''}">
+          ${label}<small>${mark}${stock.has(id) ? '<span>有货</span>' : ''}</small></button>`;
+      }).join('')}</div></section>`;
+    }).join('') || '<p class="fit-note">没有匹配的食材，请换个关键词或检查筛选条件。</p>';
+    if (focused) list.querySelector(`[data-food="${focused}"]`)?.focus({ preventScroll: true });
+  }
+
+  picker.addEventListener('click', e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    const { food, pick } = button.dataset;
+    if (button.id === 'fit-pick-cancel') return picker.close();
+    if (button.id === 'fit-pick-ok') {
+      preferences = draft;
+      updatePreferences();
+      return picker.close();
+    }
+    if (pick) picking = pick;
+    if (button.id === 'fit-pick-clear') {
+      for (const id of Fitness.foodChoices($('#fit-form').elements.diet.value)) draft[picking].delete(id);
+    }
+    if (food) {
+      if (!draft[picking].delete(food)) {
+        draft[picking === 'likedFoods' ? 'excludedFoods' : 'likedFoods'].delete(food);
+        draft[picking].add(food);
+      }
+    }
+    renderPicker();
+  });
+  $('#fit-search').addEventListener('input', () => { renderPicker(); $('#fit-pick-list').scrollTop = 0; });
+  $('#fit-in-stock').addEventListener('change', () => { renderPicker(); $('#fit-pick-list').scrollTop = 0; });
 
   function readSettings() {
     const fields = $('#fit-form').elements;
@@ -192,6 +316,8 @@ function createFitnessView(view, helpers) {
     const settings = {
       goal, kcal: stats.kcal, protein: stats.protein, diet: fields.diet.value,
       equipment: fields.equipment.value, sessions: +fields.sessions.value,
+      stockMode: fields.stockMode.value, mealMode: fields.mealMode.value, onlyLiked: fields.onlyLiked.checked,
+      likedFoods: [...preferences.likedFoods], excludedFoods: [...preferences.excludedFoods],
     };
     return { settings, stats };
   }
@@ -219,12 +345,24 @@ function createFitnessView(view, helpers) {
   async function generate(e) {
     e.preventDefault();
     if (busy) return;
+    const id = seq;
     try {
       const { settings } = readSettings();
+      if (settings.stockMode !== 'ignore') {
+        setBusy(true);
+        const inventory = await readStock();
+        if (id !== seq) return;
+        items = inventory;
+        updatePreferences();
+        if (!items && settings.stockMode === 'only') throw new Error('未能读取库存，请重试或选择不限库存。');
+      }
+      const plan = Fitness.buildWeek(settings, start, items || [], todayStr());
       if (week.plan && !await askConfirm('重新生成会替换这周的饮食、训练和打卡记录。已复制到每周菜单的内容会保留。', { title: '重新生成这周计划？', okText: '重新生成', danger: true })) return;
-      await save(Fitness.buildWeek(settings, start), '一周计划已保存');
+      if (id !== seq) return;
+      await save(plan, !items && settings.stockMode === 'prefer' ? '库存读取失败，已按喜好生成计划' : '一周计划已保存');
       view.scrollTop = 0;
-    } catch (err) { showError(err, $('#fit-form-error')); }
+    } catch (err) { if (id === seq) showError(err, $('#fit-form-error')); }
+    finally { if (id === seq) setBusy(false); }
   }
 
   function calendar(days, today) {
@@ -255,9 +393,14 @@ function createFitnessView(view, helpers) {
   }
 
   function mealList(day, future) {
+    const { stockMode, mealMode } = week.plan.settings;
+    const stock = stockOn(selectedDate());
+    const ids = [...new Set(day.meals.flatMap(m => m.foods.map(f => f.id)))];
+    const showStock = items && stockMode !== 'ignore';
+    const matching = ids.filter(id => stock.has(id)).length;
     const rows = day.meals.map((meal, i) => {
       const title = meals[i];
-      const portions = meal.foods.map(f => `<span>${Fitness.foods[f.id].name} ${f.grams}g</span>`).join(' ');
+      const portions = meal.foods.map(f => `<span${showStock && stock.has(f.id) ? ' class="fit-on-hand"' : ''}>${Fitness.foods[f.id].name} ${f.grams}g</span>`).join(' ');
       return `<div class="fit-meal">
         <button type="button" class="fit-tick" data-tick="${i}" aria-label="${title}打卡" aria-pressed="${meal.done}" ${future ? 'disabled' : ''}>
           <span>${meal.done ? '✓' : ''}</span>
@@ -270,8 +413,10 @@ function createFitnessView(view, helpers) {
     }).join('');
     return `<section class="fit-card fit-food">
       <h3>${ICO('utensils')}饮食规划<span>${day.meals.filter(m => m.done).length} / 4 餐</span></h3>
+      <div class="fit-meal-mode">${mealMode === 'fixed' ? '每天固定' : '每天轮换'} · ${stockModes[stockMode || 'prefer']}
+        ${showStock ? `<span>在库 ${matching} / ${ids.length} 种</span>` : !items && stockMode !== 'ignore' ? ' · 库存暂不可用' : ''}</div>
       ${rows}
-      <p class="fit-note">点餐名可调整食材。份量按可食部分估算，谷物按干重，肉菜按生重。${future ? '当天起可打卡。' : ''}</p>
+      <p class="fit-note">${showStock ? '绿色标记表示有库存，请核对余量。' : ''}点餐名可调整食材或固定这餐。谷物按干重，肉菜按生重。${future ? '当天起可打卡。' : ''}</p>
     </section>`;
   }
 
@@ -365,6 +510,7 @@ function createFitnessView(view, helpers) {
       }
       if (fit === 'workout') editWorkout();
       if (fit === 'setup') setup();
+      if (fit === 'pick-foods') openPicker();
       if (fit === 'cancel-setup') render();
       if (fit === 'retry') member.value ? load(selectedDate()) : enter();
       if (fit === 'copy' || fit === 'delete') await weekAction(fit);
@@ -404,13 +550,15 @@ function createFitnessView(view, helpers) {
   function editMeal(slot) {
     editing = slot;
     const meal = week.plan.days[index].meals[slot];
+    const settings = week.plan.settings;
     openEditor(`调整${meals[slot]}`, `
       <label>餐名<input id="fit-meal-name" required maxlength="50" value="${esc(meal.name)}"></label>
       <div class="fit-line">食材份量<button type="button" id="fit-change" class="fit-text">换个推荐</button></div>
       <div id="fit-ingredients">${meal.foods.map(foodRow).join('')}</div>
       <button type="button" class="btn small" id="fit-add">${ICO('plus')}添加食材</button>
       <p class="fit-note">按可食部分称重，谷物按干重，肉菜按生重。鸡蛋去壳约 50 克一个。</p>
-      <div id="fit-meal-totals" aria-live="polite"></div>`);
+      <div id="fit-meal-totals" aria-live="polite"></div>
+      <label class="fit-check fit-repeat"><input type="checkbox" id="fit-repeat">也用于本周其他未打卡的${meals[slot]}</label>`);
     const list = $('#fit-ingredients');
     list.addEventListener('input', updateMeal);
     list.addEventListener('click', e => {
@@ -423,13 +571,27 @@ function createFitnessView(view, helpers) {
       updateMeal();
     };
     let offset = index;
-    $('#fit-change').onclick = () => {
-      const name = $('#fit-meal-name');
-      let next = Fitness.dayMeals(week.plan.settings, ++offset)[slot];
-      if (next.name === name.value) next = Fitness.dayMeals(week.plan.settings, ++offset)[slot];
-      name.value = next.name;
-      list.innerHTML = next.foods.map(foodRow).join('');
-      updateMeal();
+    $('#fit-change').onclick = async () => {
+      const id = seq, change = $('#fit-change'), error = $('#fit-edit-error');
+      change.disabled = true;
+      error.textContent = '';
+      try {
+        if (settings.stockMode !== 'ignore') {
+          const inventory = await readStock();
+          if (id !== seq || !editor.open || change !== $('#fit-change')) return;
+          if (!inventory && settings.stockMode === 'only') throw new Error('库存读取失败，请重试。');
+          items = inventory;
+        }
+        const name = $('#fit-meal-name');
+        const stock = stockOn($('#fit-repeat').checked ? addDaysStr(start, 6) : selectedDate());
+        let next = Fitness.dayMeals(settings, ++offset, stock)[slot];
+        if (next.name === name.value) next = Fitness.dayMeals(settings, ++offset, stock)[slot];
+        if (next.name === name.value) throw new Error('当前条件下暂无其他搭配，可以手动调整食材。');
+        name.value = next.name;
+        list.innerHTML = next.foods.map(foodRow).join('');
+        updateMeal();
+      } catch (err) { showError(err, error); }
+      finally { change.disabled = false; }
     };
     updateMeal();
   }
@@ -466,8 +628,7 @@ function createFitnessView(view, helpers) {
         done: minutes > 0 && day.workout.done,
       };
     } else {
-      day.meals[editing].name = $('#fit-meal-name').value;
-      day.meals[editing].foods = readFoods();
+      Fitness.setMeal(plan.days, index, editing, { name: $('#fit-meal-name').value, foods: readFoods() }, $('#fit-repeat').checked);
     }
     try { await save(plan, '已保存调整'); }
     catch (err) { showError(err, $('#fit-edit-error')); }

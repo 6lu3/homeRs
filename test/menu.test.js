@@ -101,6 +101,30 @@ check('9 item_id 不存在 → 回退按名称', () => {
   const r = computePurchase({ dishes: [{ name: 'A', ingredients: [ing('鸡蛋', null, '', 999)] }], items, shopping: [] });
   if (!find(r.enough, '鸡蛋')) throw new Error('应按名称匹配到库存');
 });
+check('库存到期当天仍可用，之后的餐次不能按同名或已关联的编号抵扣', () => {
+  const r = computePurchase({
+    today: '2026-12-14',
+    items: [{ id: 8, name: '番茄', quantity: 1000, unit: '克', expires_at: '2026-12-15' }],
+    dishes: [
+      { date: '2026-12-15', name: '番茄面', ingredients: [ing('番茄', 150, '克', 8)] },
+      { date: '2026-12-16', name: '番茄汤', ingredients: [ing('番茄', 200, '克')] },
+      { date: '2026-12-20', name: '番茄炒蛋', ingredients: [ing('番茄', 120, '克', 8)] },
+    ],
+  });
+  eq(r.need.map(l => [l.name, l.quantity, l.item_id]), [['番茄', 320, null]]);
+  eq(r.enough.map(l => [l.name, l.quantity, l.item_id]), [['番茄', 150, 8]]);
+});
+check('查看过去的菜单时忽略今天已过期的同名批次', () => {
+  const r = computePurchase({
+    today: '2026-12-19',
+    items: [
+      { id: 8, name: '番茄', quantity: 1000, unit: '克', expires_at: '2026-12-17' },
+      { id: 9, name: '番茄', quantity: 100, unit: '克', expires_at: '2026-12-19' },
+    ],
+    dishes: [{ date: '2026-12-14', name: '番茄面', ingredients: [ing('番茄', 150, '克')] }],
+  });
+  eq(r.need.map(l => [l.quantity, l.item_id]), [[50, 9]]);
+});
 check('10 购物清单已有 → exists', () => {
   const r = computePurchase({ dishes: [{ name: 'A', ingredients: [ing('番茄')] }], items, shopping: [{ name: '番茄' }] });
   if (find(r.need, '番茄')) throw new Error('不应在 need');

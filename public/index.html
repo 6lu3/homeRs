@@ -221,7 +221,7 @@
     </button>
     <button type="button" class="tool-card" data-tool="fitness">
       <span class="tool-ico"><svg class="ico" aria-hidden="true"><use href="#i-activity"></use></svg></span>
-      <span class="tool-txt"><b>饮食与锻炼</b><span>按目标安排一周饮食和训练，每天打卡</span></span>
+      <span class="tool-txt"><b>饮食与锻炼</b><span>按库存和喜好配餐，安排一周训练</span></span>
       <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
     </button>
     <button type="button" class="tool-card" data-tool="study">
@@ -253,6 +253,25 @@
     </div>
     <div id="fit-content"></div>
   </div>
+  <dialog id="fit-picker" aria-labelledby="fit-pick-title">
+    <div class="sheet-head">
+      <button type="button" class="btn small" id="fit-pick-cancel">取消</button>
+      <strong id="fit-pick-title">选择食材</strong>
+      <button type="button" class="btn small primary" id="fit-pick-ok">完成</button>
+    </div>
+    <div class="fit-pick-tools">
+      <div class="fit-pick-tabs" role="group" aria-label="选择喜好">
+        <button type="button" data-pick="likedFoods" aria-pressed="true">喜欢</button>
+        <button type="button" data-pick="excludedFoods" aria-pressed="false">不吃</button>
+      </div>
+      <input id="fit-search" type="search" aria-label="搜索食材或别名" placeholder="搜索食材或别名，如西红柿" autocomplete="off">
+      <div class="fit-line">
+        <label class="fit-check"><input id="fit-in-stock" type="checkbox">只看有库存</label>
+        <button type="button" class="fit-text" id="fit-pick-clear">清空喜欢</button>
+      </div>
+    </div>
+    <div class="sheet-scroll" id="fit-pick-list"></div>
+  </dialog>
   <dialog id="fit-editor" aria-labelledby="fit-editor-title">
     <form id="fit-edit">
       <div class="sheet-head">

@@ -77,7 +77,7 @@ async function start(t, opts = {}) {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   return {
-    base, login,
+    base, login, origin,
     post: (cookie, body, signal) => fetch(base + '/api/chat/respond', {
       method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
     }),
@@ -126,7 +126,7 @@ test('选择已配置的模型，发送上下文并流式返回中文文本', as
   const cookie = await login();
   const status = await (await fetch(base + '/api/chat/status', { headers: { cookie } })).json();
   assert.equal(status.defaultModel, 'chat');
-  assert.deepEqual(status.models, [
+  assert.deepEqual(status.models.map(({ id, label }) => ({ id, label })), [
     { id: 'chat', label: '普通对话' }, { id: 'reasoner', label: '深度思考' }, { id: 'responses', label: '问答' },
   ]);
   assert.equal(status.limits.maxInputChars, 8000);
@@ -214,7 +214,7 @@ test('已有文字模型可以直接问答，回复半途断开时发送错误',
   const cookie = await login();
   const status = await (await fetch(base + '/api/chat/status', { headers: { cookie } })).json();
   assert.equal(status.enabled, true);
-  assert.deepEqual(status.models, [{ id: status.defaultModel, label: 'report-model' }]);
+  assert.deepEqual(status.models.map(({ id, label }) => ({ id, label })), [{ id: status.defaultModel, label: 'report-model' }]);
   const messages = await ndjson(await post(cookie, { ...question, model: status.defaultModel }));
   assert.deepEqual(messages[0], { type: 'delta', text: '部分答案' });
   assert.equal(last(messages).type, 'error');
@@ -350,4 +350,167 @@ test('自动模型地址、缓存、主动刷新和错误恢复', async () => {
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
+});
+
+test('同一中转站的模型按厂商标注，已有服务器配置继续生效', async t => {
+  const { base, login } = await start(t, {
+    env: origin => ({ CHAT_API_URL: origin, CHAT_API_KEY: 'old-key' }),
+    provider(req, res) {
+      res.end(JSON.stringify({ data: [
+        { id: 'gpt-4o-mini', owned_by: 'system' }, { id: 'anthropic/claude-sonnet' },
+        { id: 'deepseek-chat', owned_by: 'openai' }, { id: 'custom', owned_by: '示例厂家' },
+        { id: 'Qwen/Qwen3-8B' }, { id: 'gemini-2.5-pro' },
+      ] }));
+    },
+  });
+  const cookie = await login();
+  const status = await (await fetch(base + '/api/chat/status', { headers: { cookie } })).json();
+  assert.deepEqual(status.models.map(m => m.vendor), ['OpenAI', 'Anthropic', 'DeepSeek', '示例厂家', '通义千问', 'Google']);
+  assert.equal(status.models[0].label, 'gpt-4o-mini');
+  assert.doesNotMatch(JSON.stringify(status), /old-key/);
+});
+
+test('登录后按 URL 和 Key 预览并选择模型，不同服务允许同名且正确路由，密钥不回传', async t => {
+  const calls = [];
+  const { base, login, post, origin: testOrigin } = await start(t, {
+    env: origin => ({ CHAT_TRUSTED_ORIGINS: origin, CHAT_MODELS: JSON.stringify([
+      { id: 'old', model: 'old-model', url: origin + '/old', key: 'old-key', vendor: '原厂', provider: '原服务' },
+    ]) }),
+    provider(req, res, body) {
+      calls.push({ url: req.url, headers: req.headers, body });
+      if (req.method === 'GET') return res.end(JSON.stringify({ data: [
+        { id: 'gpt-4o' }, { id: 'gpt-4o' }, { id: 'claude-3' }, { id: 'private-model', owned_by: '厂商乙' },
+      ] }));
+      sse(res, [{ choices: [{ delta: { content: '已收到' } }] }, '[DONE]']);
+    },
+  });
+  const cookie = await login();
+  const url = base + '/api/chat/providers';
+  const request = (suffix, body, method = 'POST', auth = cookie) => fetch(url + suffix, {
+    method, headers: { cookie: auth, 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const list = async () => (await fetch(base + '/api/chat/status', { headers: { cookie } })).json();
+  const getProviders = async () => (await fetch(url, { headers: { cookie } })).json();
+  const entry = { name: '中转甲', url: testOrigin, key: 'secret-one', headers: { 'X-Project': 'secret-header' },
+    extra: { temperature: 0.4, thinking: { type: 'disabled' } } };
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await request('/preview', entry, 'POST', '')).status, 401);
+  assert.equal((await request('', entry, 'POST', '')).status, 401);
+  assert.equal(calls.length, 0);
+  const preview = await request('/preview', entry);
+  assert.equal(preview.status, 200);
+  const choices = await preview.json();
+  assert.deepEqual(choices.models.map(m => [m.model, m.vendor]), [['gpt-4o','OpenAI'], ['claude-3','Anthropic'], ['private-model','厂商乙']]);
+  assert.doesNotMatch(JSON.stringify(choices), /secret-|old-key/);
+  assert.equal(calls[0].url, '/v1/models');
+  assert.equal(calls[0].headers.authorization, 'Bearer secret-one');
+  assert.equal(calls[0].headers['x-project'], 'secret-header');
+  assert.deepEqual((await list()).models.map(m => m.id), ['old']);
+  const model = choices.models[0];
+  const first = await request('', { ...entry, models: [model] });
+  assert.equal(first.status, 200);
+  const { id } = await first.json();
+  assert.ok(id);
+  const second = await request('', { ...entry, name: '中转乙', url: testOrigin + '/other/v1/chat/completions',
+    key: 'secret-two', models: [{ model: 'gpt-4o', label: '常用回复', vendor: '自填厂商' }] });
+  assert.equal(second.status, 200);
+  const status = await list();
+  assert.equal(status.defaultModel, 'old');
+  assert.deepEqual(status.models.map(m => [m.provider, m.vendor, m.label]), [
+    ['原服务', '原厂', 'old-model'], ['中转甲', 'OpenAI', 'gpt-4o'], ['中转乙', '自填厂商', '常用回复'],
+  ]);
+  const providers = await getProviders();
+  assert.equal(providers.providers.length, 2);
+  assert.doesNotMatch(JSON.stringify([status, providers]), /secret-|old-key|temperature/);
+  const [old, a, b] = status.models;
+  assert.notEqual(a.id, b.id);
+  for (const option of [b, a, old]) {
+    const response = await post(cookie, { ...question, model: option.id, url: testOrigin + '/ignored', key: 'ignored' });
+    assert.equal(response.status, 200);
+    assert.equal((await ndjson(response))[0].text, '已收到');
+  }
+  assert.deepEqual(calls.slice(1).map(c => [c.url, c.headers.authorization, c.body.model]), [
+    ['/other/v1/chat/completions', 'Bearer secret-two', 'gpt-4o'],
+    ['/v1/chat/completions', 'Bearer secret-one', 'gpt-4o'], ['/old', 'Bearer old-key', 'old-model'],
+  ]);
+  assert.equal(calls[2].headers['x-project'], 'secret-header');
+  assert.equal(calls[2].body.temperature, 0.4);
+  const update = { id, name: '甲改名', url: entry.url, models: [model, { model: 'custom-a' }] };
+  assert.equal((await request('/preview', update)).status, 200);
+  assert.equal(last(calls).headers.authorization, 'Bearer secret-one');
+  assert.equal((await request('/' + id, update, 'PUT')).status, 200);
+  assert.equal((await list()).models[1].id, a.id);
+  assert.equal((await list()).models[1].provider, '甲改名');
+  assert.equal((await request('/' + id, {}, 'DELETE')).status, 200);
+  assert.equal((await post(cookie, { ...question, model: a.id })).status, 400);
+  assert.deepEqual((await list()).models.map(m => m.id), [old.id, b.id]);
+});
+
+test('导入设置支持手填模型、接口格式、额外参数和独立的认证方式，重启后仍可用', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'home-chat-saved-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const calls = [];
+  const create = () => createChatService({
+    getConfig: () => resolveConfig(undefined, {}, {}), dataDir,
+    fetchImpl: async (url, request) => {
+      calls.push({ url, headers: request.headers, body: request.body && JSON.parse(request.body) });
+      if (request.method === 'GET') return Response.json({ data: [{ id: 'claude-test', display_name: '测试模型' }] });
+      if (url.endsWith('/responses')) return Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: '完成' }] }] });
+      return Response.json({ content: [{ type: 'text', text: '完成' }] });
+    },
+  });
+  const chat = create();
+  const input = { url: 'https://api.example.com/v1/messages', format: 'anthropic', key: 'private-key',
+    extra: { max_tokens: 512 }, stream: false, models: [{ model: 'claude-test' }] };
+  const { models } = await chat.previewProvider(input);
+  assert.equal(models[0].vendor, 'Anthropic');
+  assert.equal(calls[0].url, 'https://api.example.com/v1/models');
+  assert.equal(calls[0].headers['x-api-key'], input.key);
+  const saved = chat.saveProvider(input);
+  assert.equal(saved.name, 'api.example.com');
+  assert.equal(fs.statSync(path.join(dataDir, 'chat-providers.json')).mode & 0o077, 0);
+  const restored = create();
+  const status = await restored.status();
+  assert.equal(status.enabled, true);
+  assert.equal(status.problem, '');
+  const send = model => restored.respond({ ...question, model }, {
+    disconnected: new AbortController().signal, onReady() {}, onDelta() {},
+  });
+  await send(status.models[0].id);
+  assert.equal(calls[1].url, input.url);
+  assert.equal(calls[1].body.max_tokens, 512);
+  assert.equal(calls[1].body.stream, false);
+  assert.equal(calls[1].headers['x-api-key'], input.key);
+  restored.saveProvider({ name: '兼容站', url: 'https://other.example.com/v1/responses', key: 'other-key', format: 'responses',
+    auth: 'api-key', models: [{ model: 'gpt-test' }] });
+  await send((await restored.status()).models[1].id);
+  assert.equal(calls[2].url, 'https://other.example.com/v1/responses');
+  assert.equal(calls[2].headers['api-key'], 'other-key');
+  assert.equal(calls[2].headers.authorization, undefined);
+  assert.equal(calls[2].body.store, false);
+  assert.deepEqual(calls[2].body.input, question.messages);
+});
+
+test('导入时拒绝非法地址、覆盖核心字段、同源重复、换地址复用密钥及异常列表，保留可用配置', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'home-chat-invalid-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const chat = createChatService({ getConfig: () => resolveConfig(undefined, {}, {}), dataDir,
+    fetchImpl: async () => new Response('private-key upstream reason', { status: 403 }),
+  });
+  const entry = { name: '已添加', url: 'https://provider.example/v1', key: 'private-key', models: [{ model: 'gpt-test' }] };
+  const { id } = chat.saveProvider(entry);
+  const bad = { ...entry, id, url: 'https://new.example/v1', key: '' };
+  await assert.rejects(chat.previewProvider(bad), e => e.status === 400);
+  await assert.rejects(chat.previewProvider(entry), e => e.status === 502 && !/private-key|upstream/.test(e.message));
+  assert.throws(() => chat.saveProvider(bad, id), e => e.status === 400);
+  for (const change of [
+    { url: 'file:///example' }, { url: 'http://public.example/' }, { url: 'https://127.0.0.1/' },
+    { url: 'https://[::1]/' }, { url: 'https://169.254.169.254/' }, { url: 'https://user:pass@provider.example/' },
+    { url: 'https://provider.example/?key=value' }, { key: ' ' }, { key: 'bad\r\nkey' },
+    { models: [] }, { models: [{ model: '' }] }, { models: [{ model: 'a' }, { model: 'a' }] },
+    { format: 'other' }, { auth: 'wrong' }, { headers: { Authorization: 'bad' } }, { headers: { Host: 'example' } },
+    { extra: { stream: false } }, { extra: { model: 'other' } }, { extra: { messages: [] } }, { extra: [1] },
+  ]) assert.throws(() => chat.saveProvider({ ...entry, name: '其他', ...change }), e => e.status === 400, JSON.stringify(change));
+  assert.throws(() => chat.saveProvider(entry), e => e.status === 409);
+  assert.deepEqual((await chat.status()).models.map(m => m.label), ['gpt-test']);
 });

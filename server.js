@@ -1667,14 +1667,33 @@ route('POST', /^\/api\/report\/export$/, async (req, res) => {
 const { resolveConfig: resolveChatConfig, createChatService } = require('./lib/chat');
 const chat = createChatService({
   getConfig: () => resolveChatConfig(config.chat, process.env, reportCfg()),
-  dataDir: DATA_DIR,
+  dataDir: DATA_DIR, trustedOrigins: process.env.CHAT_TRUSTED_ORIGINS,
 });
+function requireChatJson(req) {
+  const ct = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (ct !== 'application/json') throw new HttpError(415, '问答请求需要 JSON 格式');
+}
+function chatSettings(method, pattern, action) {
+  route(method, pattern, async (req, res, [id]) => {
+    if (method !== 'GET') requireChatJson(req);
+    const body = method === 'POST' || method === 'PUT' ? await readJson(req) : null;
+    try { json(res, 200, await action(body, id)); }
+    catch (err) {
+      if (err instanceof ServiceError) throw new HttpError(err.status, err.message);
+      throw new HttpError(500, '处理模型配置失败');
+    }
+  });
+}
+chatSettings('GET', /^\/api\/chat\/providers$/, () => chat.listProviders());
+chatSettings('POST', /^\/api\/chat\/providers\/preview$/, body => chat.previewProvider(body));
+chatSettings('POST', /^\/api\/chat\/providers$/, body => chat.saveProvider(body));
+chatSettings('PUT', /^\/api\/chat\/providers\/([a-f0-9-]+)$/, (body, id) => chat.saveProvider(body, id));
+chatSettings('DELETE', /^\/api\/chat\/providers\/([a-f0-9-]+)$/, (_body, id) => chat.deleteProvider(id));
 route('GET', /^\/api\/chat\/status$/, async (req, res, _m, url) => {
   json(res, 200, await chat.status({ refresh: url.searchParams.get('refresh') === '1' }));
 });
 route('POST', /^\/api\/chat\/respond$/, async (req, res) => {
-  const ct = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  if (ct !== 'application/json') throw new HttpError(415, '问答请求需要 JSON 格式');
+  requireChatJson(req);
   const body = await readJson(req);
   const client = new AbortController();
   const onClose = () => client.abort();

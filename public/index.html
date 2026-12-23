@@ -162,6 +162,7 @@
     <header class="chat-header">
       <button type="button" class="chat-icon" id="chat-back" aria-label="返回首页"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
       <h2 id="chat-title">AI 问答</h2>
+      <button type="button" id="chat-add-model" aria-label="添加模型"><svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg>添加模型</button>
       <button type="button" class="chat-icon" id="chat-history-toggle" aria-label="打开对话历史" aria-haspopup="dialog" aria-controls="chat-history-dialog"><svg class="ico" aria-hidden="true"><use href="#i-panel"></use></svg></button>
     </header>
     <div id="chat-scroll" class="chat-scroll">
@@ -178,9 +179,7 @@
         <div class="chat-composer-actions">
           <div class="chat-model-picker">
             <span>模型</span>
-            <select id="chat-model" aria-label="回答模型" disabled><option value="">正在读取…</option></select>
-            <svg class="ico chat-model-chevron" id="chat-model-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
-            <button type="button" id="chat-model-open" class="hidden" aria-label="选择回答模型" aria-haspopup="dialog" aria-controls="chat-model-dialog">
+            <button type="button" id="chat-model-open" aria-label="选择回答模型" aria-haspopup="dialog" aria-controls="chat-model-dialog">
               <span id="chat-selected-model">正在读取…</span><svg class="ico" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
             </button>
           </div>
@@ -198,12 +197,85 @@
   <dialog id="chat-model-dialog" aria-labelledby="chat-model-title">
     <div class="chat-model-dialog-head">
       <h2 id="chat-model-title">选择模型</h2>
+      <button type="button" id="chat-provider-open">管理服务</button>
       <button type="button" id="chat-model-refresh" class="hidden">刷新模型</button>
       <button type="button" class="chat-icon" id="chat-model-close" aria-label="关闭模型列表"><svg class="ico" aria-hidden="true"><use href="#i-x"></use></svg></button>
     </div>
-    <input type="search" id="chat-model-search" placeholder="搜索模型名称" aria-label="搜索模型名称" autocomplete="off" spellcheck="false">
+    <div class="chat-model-filters">
+      <input type="search" id="chat-model-search" placeholder="搜索模型、厂商或服务" aria-label="搜索模型" autocomplete="off" spellcheck="false">
+      <select id="chat-model-vendor" aria-label="按厂商筛选"><option value="">全部厂商</option></select>
+    </div>
     <p id="chat-model-status" role="status" aria-atomic="true"></p>
     <div id="chat-model-list" aria-label="可用模型"></div>
+  </dialog>
+  <dialog id="chat-provider-dialog" aria-labelledby="chat-provider-title">
+    <div class="chat-provider-head">
+      <h2 id="chat-provider-title">导入模型服务</h2>
+      <button type="button" class="chat-icon" id="chat-provider-close" aria-label="关闭模型服务设置"><svg class="ico" aria-hidden="true"><use href="#i-x"></use></svg></button>
+    </div>
+    <div class="chat-provider-scroll">
+      <div class="chat-provider-form">
+        <label>已导入的服务
+          <select id="chat-provider-existing"><option value="">新建服务</option></select>
+        </label>
+        <label>服务名称<input id="chat-provider-name" maxlength="60" placeholder="例如：家庭接口" autocomplete="off"></label>
+        <label>接口 URL<input id="chat-provider-url" type="url" inputmode="url" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false"></label>
+        <label>API Key<input id="chat-provider-key" type="password" placeholder="只保存在服务器，不会显示在网页" autocomplete="new-password" spellcheck="false"></label>
+        <div class="chat-provider-row">
+          <button type="button" id="chat-provider-fetch" class="btn small primary">获取模型</button>
+          <button type="button" id="chat-manual-open" class="btn small"><svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg>手动添加模型</button>
+        </div>
+        <p id="chat-provider-error" class="err" role="alert"></p>
+        <details id="chat-provider-more" class="chat-provider-more">
+          <summary>高级设置</summary>
+          <div class="chat-provider-advanced">
+            <label>接口格式
+              <select id="chat-provider-format">
+                <option value="openai">OpenAI 兼容（chat/completions）</option>
+                <option value="responses">OpenAI Responses</option>
+                <option value="anthropic">Anthropic Messages（messages）</option>
+              </select>
+            </label>
+            <label>认证方式
+              <select id="chat-provider-auth">
+                <option value="">自动（Bearer / x-api-key）</option>
+                <option value="bearer">Authorization: Bearer</option>
+                <option value="x-api-key">x-api-key</option>
+                <option value="api-key">api-key</option>
+              </select>
+            </label>
+            <label>超时（秒，1–300）<input id="chat-provider-timeout" type="number" min="1" max="300" step="1" inputmode="numeric" placeholder="默认 90"></label>
+            <label class="chat-provider-check"><input id="chat-provider-exact" type="checkbox">URL 已含完整接口路径，不再拼接</label>
+            <label class="chat-provider-check"><input id="chat-provider-stream" type="checkbox" checked>使用流式返回</label>
+            <label>额外请求头（JSON，可选）<textarea id="chat-provider-headers" rows="2" placeholder='{"X-Client":"home"}' spellcheck="false"></textarea></label>
+            <label>额外请求参数（JSON，可选）<textarea id="chat-provider-extra" rows="2" placeholder='{"temperature":0.3}' spellcheck="false"></textarea></label>
+          </div>
+        </details>
+        <div id="chat-manual" class="chat-manual hidden">
+          <div class="chat-manual-head">
+            <strong id="chat-manual-title">手动添加模型</strong>
+            <button type="button" class="chat-icon" id="chat-manual-cancel" aria-label="关闭手动添加"><svg class="ico" aria-hidden="true"><use href="#i-x"></use></svg></button>
+          </div>
+          <label>模型 ID<input id="chat-manual-id" maxlength="1024" placeholder="例如：gpt-4o" autocomplete="off" spellcheck="false"></label>
+          <div class="chat-provider-row">
+            <label>显示名称<input id="chat-manual-label" maxlength="1024" placeholder="默认同模型 ID" autocomplete="off"></label>
+            <label>厂商<input id="chat-manual-vendor" maxlength="60" placeholder="例如：OpenAI" autocomplete="off"></label>
+          </div>
+          <button type="button" id="chat-manual-add" class="btn small primary">添加到列表</button>
+        </div>
+        <div class="chat-import-tools">
+          <input type="search" id="chat-import-search" placeholder="搜索模型或厂商" aria-label="搜索获取到的模型" autocomplete="off" spellcheck="false">
+          <button type="button" id="chat-import-select" class="btn small">全选</button>
+        </div>
+        <div id="chat-import-list" class="chat-import-list" aria-label="获取到的模型"></div>
+      </div>
+    </div>
+    <div class="chat-provider-foot">
+      <button type="button" id="chat-provider-delete" class="btn small danger hidden">删除服务</button>
+      <button type="button" id="chat-provider-confirm-delete" class="btn small danger hidden">确认删除</button>
+      <span class="chat-provider-spacer"></span>
+      <button type="button" id="chat-provider-save" class="btn small primary">保存模型</button>
+    </div>
   </dialog>
 </section>
 

@@ -1199,12 +1199,14 @@ route('POST', /^\/api\/fitness\/menu$/, async (req, res) => {
     const row = fitnessRow.get(member, start);
     if (!row || row.version !== b.version) throw fitnessConflict();
     const items = db.prepare("SELECT id, name, quantity, expires_at FROM items WHERE deleted_at = '' AND quantity > 0").all();
-    JSON.parse(row.plan).days.forEach((day, i) => {
+    const plan = JSON.parse(row.plan);
+    const catalog = fitness.catalog(plan.settings.customFoods);
+    plan.days.forEach((day, i) => {
       const date = menu.addDays(start, i);
-      const links = fitness.stockLinks(items, date > today ? date : today);
+      const links = catalog.stockLinks(items, date > today ? date : today);
       MEALS.forEach((meal, j) => {
         const { name, foods } = day.meals[j];
-        const ings = foods.map(f => ({ name: fitness.foods[f.id].name, item_id: links.get(f.id) ?? null, quantity: f.grams, unit: '克' }));
+        const ings = foods.map(f => ({ name: catalog.foods[f.id].name, item_id: links.get(f.id) ?? null, quantity: f.grams, unit: '克' }));
         if (insertMenuMeal(date, meal, [{ name, ings }])) added++;
       });
     });

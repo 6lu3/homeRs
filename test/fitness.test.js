@@ -61,6 +61,97 @@ test('食材列表可按别名搜到对应食材，蛋奶素过滤肉类水产�
   assert.deepEqual(fitness.foodChoices('mixed').sort(), Object.keys(fitness.foods).sort());
 });
 
+test('常见家常食材支持按别名搜索、带规格库存匹配，冻豆腐与普通豆腐分开', () => {
+  const names = ['黑米', '牛腱子', '冰鲜带鱼500g', '冻豆腐', '豆腐', '藕', '油麦菜', '车厘子', '脱脂奶', '开心果'];
+  const ids = ['blackRice', 'beefShank', 'hairtail', 'frozenTofu', 'tofu', 'lotusRoot', 'romaine', 'cherry', 'skimMilk', 'pistachio'];
+  assert.deepEqual(fitness.stockFoods(stock(...names), '2026-12-14'), new Set(ids));
+  assert.deepEqual(fitness.foodChoices('mixed', '牛腱子'), ['beefShank']);
+  assert.deepEqual(fitness.foodChoices('vegetarian', '牛腱子'), []);
+  assert.deepEqual(fitness.foodChoices('vegetarian', '车厘子'), ['cherry']);
+  assert.deepEqual(fitness.stockFoods(stock('牛腱子面', '带鱼罐头', '藕粉', '开心果酱'), '2026-12-14'), new Set());
+});
+
+test('选用新增食材生成一周餐单，换推荐、保存和营养估算都遵守选择范围', () => {
+  const likedFoods = ['blackRice', 'beefShank', 'hairtail', 'lotusRoot', 'romaine', 'cherry', 'skimMilk', 'pistachio'];
+  const items = stock('黑米', '牛腱', '带鱼', '莲藕', '油麦菜', '樱桃', '脱脂牛奶', '开心果', '虾仁');
+  const s = { ...settings, stockMode: 'only', onlyLiked: true, likedFoods, excludedFoods: ['shrimp'] };
+  const plan = fitness.cleanPlan(fitness.buildWeek(s, '2026-12-14', items));
+  assert.deepEqual(plan.settings, s);
+  const seen = new Set();
+  for (const meals of [...plan.days.map(d => d.meals), fitness.dayMeals(s, 2, fitness.stockFoods(items, '2026-12-15'))]) {
+    for (const id of meals.flatMap(foodIds)) seen.add(id);
+    const totals = fitness.nutrients(meals.flatMap(m => m.foods));
+    assert.ok(Math.abs(totals.kcal - s.kcal) < 40);
+  }
+  assert.deepEqual(seen, new Set(likedFoods));
+});
+
+test('每种食材能通过品名匹配自身，具备每百克的热量和三项营养素', () => {
+  for (const [id, food] of Object.entries(fitness.foods)) {
+    assert.deepEqual(fitness.stockFoods(stock(food.name), '2026-12-14'), new Set([id]), food.name);
+    const { kcal, protein, fat, carbs } = fitness.nutrients([{ id, grams: 100 }]);
+    assert.ok(kcal > 0 && kcal <= 900, food.name);
+    assert.ok([protein, fat, carbs].every(n => n >= 0 && n <= 100), food.name);
+    assert.ok(protein + fat + carbs <= 101, food.name);
+  }
+});
+
+test('所有内置食材都可用于限制范围的配餐', () => {
+  assert.ok(Object.keys(fitness.foods).length >= 200);
+  for (const { key, ids } of fitness.foodGroups) for (const id of ids) {
+    const likedFoods = [id];
+    if (key !== 'grain') likedFoods.push('rice');
+    if (!['meat', 'seafood', 'bean'].includes(key)) likedFoods.push('chicken');
+    if (!['leaf', 'veg', 'fungi'].includes(key)) likedFoods.push('tomato');
+    const meals = fitness.dayMeals({ ...settings, onlyLiked: true, likedFoods }, 0);
+    assert.deepEqual(new Set(meals.flatMap(foodIds)), new Set(likedFoods), id);
+    assert.ok(meals.flatMap(m => m.foods).every(f => f.grams >= 1 && f.grams <= 3000), id);
+  }
+});
+
+test('自定义食材独立匹配库存和偏好，按参考食材的营养与分类生成、保存并换餐', () => {
+  const customFoods = [
+    { id: 'custom_a', name: '胚芽米', baseId: 'rice' },
+    { id: 'custom_b', name: '石斑鱼', baseId: 'fish' },
+    { id: 'custom_c', name: '乌塌菜', baseId: 'cabbage' },
+    { id: 'custom_d', name: '山茶油', baseId: 'oil' },
+  ];
+  const likedFoods = customFoods.map(f => f.id);
+  const s = { ...settings, customFoods, likedFoods, excludedFoods: ['fish'], onlyLiked: true, stockMode: 'only' };
+  const items = stock('胚芽米', '冰鲜石斑鱼500g', '乌塌菜', '山茶油', '鲈鱼').map((it, id) => ({ ...it, id }));
+  const start = '2026-12-14';
+  const catalog = fitness.catalog(customFoods);
+  assert.deepEqual(catalog.foodChoices('mixed', '石斑'), ['custom_b']);
+  assert.deepEqual(catalog.foodChoices('vegetarian', '石斑'), []);
+  assert.deepEqual(catalog.stockLinks(items, start).get('custom_b'), 1);
+  assert.deepEqual(fitness.stockFoods(items, start), new Set(['fish']));
+  assert.deepEqual(fitness.foodChoices('mixed', '石斑'), []);
+  assert.deepEqual(catalog.nutrients([{ id: 'custom_b', grams: 75 }]), fitness.nutrients([{ id: 'fish', grams: 75 }]));
+  const plan = fitness.cleanPlan(fitness.buildWeek(s, start, items));
+  assert.deepEqual(plan.settings, s);
+  for (const meals of [...plan.days.map(d => d.meals), fitness.dayMeals(s, 2, catalog.stockFoods(items, start))]) {
+    assert.deepEqual(new Set(meals.flatMap(foodIds)), new Set(likedFoods));
+    assert.match(meals[1].name, /乌塌菜.*石斑鱼.*胚芽米/);
+    assert.ok(Math.abs(catalog.nutrients(meals.flatMap(m => m.foods)).kcal - s.kcal) < 40);
+  }
+  assert.throws(() => fitness.buildWeek({ ...s, diet: 'vegetarian' }, start, items), /蛋白质/);
+  assert.throws(() => fitness.cleanPlan({ ...plan, settings }), /已有食材/);
+});
+
+test('自定义食材校验编号、名称和内置参考，只保留必要字段', () => {
+  const entry = { id: 'custom_1', name: '奶油生菜', baseId: 'lettuce' };
+  const plan = fitness.buildWeek(settings, '2026-12-14');
+  const save = customFoods => fitness.cleanPlan({ ...plan, settings: { ...settings, customFoods } });
+  const saved = save([{ ...entry, name: ' 奶油生菜 ', kcal: 999, items: stock('苹果') }]);
+  assert.deepEqual(saved.settings.customFoods, [entry]);
+  for (const bad of [
+    null, {}, [null], [entry, entry], [entry, { ...entry, id: 'custom_2', name: '奶油 生菜' }],
+    ...[{ id: 'constructor' }, { id: 'rice' }, { id: 'custom_<x>' }, { name: ' ' }, { name: '菜'.repeat(50) },
+      { name: '西红柿' }, { name: '大米' }, { baseId: '__proto__' }, { baseId: 'custom_1' }, { baseId: ['rice'] }]
+      .map(patch => [{ ...entry, ...patch }]),
+  ]) assert.throws(() => save(bad), /食材/, JSON.stringify(bad));
+});
+
 test('优先搭配现有食材，缺少的类别按偏好补足，取消参考库存则不影响原有轮换', () => {
   const items = stock('三文鱼', '西红柿', '糙米', '草莓', '酸奶');
   const start = '2026-12-14';

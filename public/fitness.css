@@ -55,6 +55,7 @@
 #fit-preferences > div { display: flex; align-items: baseline; gap: 10px; margin-bottom: 7px; color: var(--fit-secondary); font-size: 13px; }
 #fit-preferences b { flex: none; min-width: 48px; color: var(--fit-green); }
 #fit-preferences > div + div b { color: var(--danger); }
+#fit-stock, #fit-preferences, .fit-note { overflow-wrap: anywhere; }
 #view-fitness .fit-check { display: flex; gap: 7px; align-items: center; margin: 0; min-height: 38px; cursor: pointer; color: var(--text); }
 .fit-check input { margin: 0; accent-color: var(--fit-green); width: 17px; height: 17px; flex: none; }
 #view-fitness .fit-repeat { margin-top: 10px; }
@@ -132,12 +133,12 @@
 .fit-copy h3 { margin-bottom: 0; }
 .fit-copy .btn { margin: 12px 0 0; color: var(--primary-dark); }
 
-#fit-editor, #fit-picker { margin: auto auto 0; width: min(100%, 550px); max-width: 100%; max-height: 95dvh; border: 0; padding: 0; color: var(--text); border-radius: 18px 18px 0 0; }
-#fit-editor::backdrop, #fit-picker::backdrop { background: rgb(43 38 34 / 40%); }
+#fit-editor, #fit-picker, #fit-custom-dialog { margin: auto auto 0; width: min(100%, 550px); max-width: 100%; max-height: 95dvh; border: 0; padding: 0; color: var(--text); border-radius: 18px 18px 0 0; }
+#fit-editor::backdrop, #fit-picker::backdrop, #fit-custom-dialog::backdrop { background: rgb(43 38 34 / 40%); }
 #fit-picker[open] { display: flex; flex-direction: column; height: min(90vh, 760px); height: min(90dvh, 760px); }
 .fit-pick-tools { padding: 12px 16px 0; border-bottom: 1px solid var(--line); }
-.fit-pick-tabs { display: flex; gap: 8px; margin-bottom: 6px; }
-.fit-pick-tabs button, .fit-pick-grid button {
+.fit-pick-tabs { display: flex; gap: 8px; margin-bottom: 10px; }
+.fit-pick-tabs button, .fit-pick-grid [data-food] {
   flex: 1;
   border-radius: var(--radius-btn);
   cursor: pointer;
@@ -147,16 +148,25 @@
   min-height: 40px;
   padding: 6px 3px;
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 .fit-pick-tabs button[aria-pressed=true], .fit-pick-grid [data-kind=likedFoods] { background: var(--fit-light); color: var(--fit-green); border-color: var(--fit-green); font-weight: 600; }
 .fit-pick-tabs [data-pick=excludedFoods][aria-pressed=true], .fit-pick-grid [data-kind=excludedFoods] { background: var(--danger-soft); color: #974133; border-color: var(--danger); font-weight: 600; }
-#fit-pick-list { overscroll-behavior: contain; }
+.fit-filters #fit-category, .fit-filters #fit-search { margin: 0; padding: 8px; }
+#fit-category { width: min(40%, 146px); flex: none; }
+.fit-pick-checks { gap: 4px; }
+.fit-pick-checks .fit-text { min-height: 40px; }
+#fit-pick-list { flex: 1; overscroll-behavior: contain; padding-bottom: 16px; }
 #fit-pick-list h4 { margin: 0 0 8px; font-size: 14px; color: var(--fit-secondary); }
 #fit-pick-list section + section { margin-top: 16px; }
 .fit-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 7px; }
 .fit-pick-grid small { display: flex; gap: 4px; justify-content: center; font-weight: 400; font-size: 11px; }
 .fit-pick-grid small span { color: var(--fit-green); }
-#fit-edit { display: flex; flex-direction: column; max-height: 94vh; max-height: 94dvh; }
+.fit-custom-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 206px), 1fr)); }
+.fit-custom-grid .fit-text { color: var(--danger); padding: 10px 6px; }
+.fit-pick-footer { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); color: var(--fit-secondary); font-size: 13px; }
+.fit-pick-footer button { color: var(--primary-dark); }
+#fit-edit, #fit-custom { display: flex; flex-direction: column; max-height: 94vh; max-height: 94dvh; }
 #fit-edit .sheet-scroll { overscroll-behavior: contain; }
 .fit-ingredient { display: grid; grid-template-columns: 1fr 84px auto 36px; gap: 7px; margin: 7px 0; align-items: center; color: var(--fit-secondary); }
 .fit-ingredient select, .fit-ingredient input.fit-grams[type=number] { margin-top: 0; padding: 8px; }
@@ -176,11 +186,13 @@
   .fit-macro { font-size: 16px; }
   .fit-dish small { font-size: 13px; }
   .fit-dish b { display: block; margin: 4px 0; }
-  #fit-editor, #fit-picker { margin: auto; border-radius: 18px; }
+  #fit-editor, #fit-picker, #fit-custom-dialog { margin: auto; border-radius: 18px; }
+  #fit-custom-dialog { width: 420px; }
 }
 @media (max-width: 360px) {
   .fit-wrap { width: calc(100% - 20px); }
   #fit-range, .fit-choice label { font-size: 13px; }
   .fit-card { padding: 12px; }
+  #view-fitness .fit-pick-checks .fit-check, .fit-pick-checks .fit-text { font-size: 13px; gap: 4px; }
   .fit-ingredient { grid-template-columns: minmax(0, 1fr) 72px auto 32px; gap: 4px; }
 }

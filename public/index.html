@@ -264,13 +264,36 @@
         <button type="button" data-pick="likedFoods" aria-pressed="true">喜欢</button>
         <button type="button" data-pick="excludedFoods" aria-pressed="false">不吃</button>
       </div>
-      <input id="fit-search" type="search" aria-label="搜索食材或别名" placeholder="搜索食材或别名，如西红柿" autocomplete="off">
-      <div class="fit-line">
+      <div class="fit-line fit-filters">
+        <select id="fit-category" aria-label="食材分类"></select>
+        <input id="fit-search" type="search" aria-label="搜索食材或别名" placeholder="搜索食材或别名" autocomplete="off">
+      </div>
+      <div class="fit-line fit-pick-checks">
         <label class="fit-check"><input id="fit-in-stock" type="checkbox">只看有库存</label>
+        <label class="fit-check"><input id="fit-selected" type="checkbox">只看已选</label>
         <button type="button" class="fit-text" id="fit-pick-clear">清空喜欢</button>
       </div>
     </div>
     <div class="sheet-scroll" id="fit-pick-list"></div>
+    <div class="fit-line fit-pick-footer">
+      <span id="fit-pick-count" aria-live="polite"></span>
+      <button type="button" class="btn small" id="fit-custom-open">＋ 自定义食材</button>
+    </div>
+  </dialog>
+  <dialog id="fit-custom-dialog" aria-labelledby="fit-custom-title">
+    <form id="fit-custom" autocomplete="off">
+      <div class="sheet-head">
+        <button type="button" class="btn small" id="fit-custom-cancel">取消</button>
+        <strong id="fit-custom-title">自定义食材</strong>
+        <button type="submit" class="btn small primary">添加</button>
+      </div>
+      <div class="sheet-scroll">
+        <label>食材名称<input id="fit-custom-name" maxlength="14" placeholder="填库存里的名称更容易匹配" required autofocus></label>
+        <label>相似的内置食材<select id="fit-custom-base" required></select></label>
+        <p class="fit-note" id="fit-custom-estimate" aria-live="polite"></p>
+        <p class="err" id="fit-custom-error" role="alert"></p>
+      </div>
+    </form>
   </dialog>
   <dialog id="fit-editor" aria-labelledby="fit-editor-title">
     <form id="fit-edit">

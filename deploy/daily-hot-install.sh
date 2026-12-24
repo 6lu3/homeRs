@@ -8,16 +8,27 @@ if [ "$EUID" -ne 0 ]; then
   exit 1
 fi
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "未找到 python3，请先安装 Python 3.12 或更高版本。"
+# 选择 Python 3.12+：优先环境变量 LAST30DAYS_PYTHON，其次常见的命令名。
+PY_BIN=""
+for cand in "${LAST30DAYS_PYTHON:-}" python3 python3.13 python3.12 python3.14; do
+  [ -n "$cand" ] || continue
+  command -v "$cand" >/dev/null 2>&1 || continue
+  if "$cand" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'; then
+    PY_BIN="$cand"
+    break
+  fi
+done
+if [ -z "$PY_BIN" ]; then
+  echo "未找到 Python 3.12 或更高版本（当前 python3：$(python3 --version 2>&1 || echo '未安装')）。"
+  echo "可先安装后重跑本脚本，任选其一："
+  echo "  apt：sudo apt install python3.12（新系统）或添加 deadsnakes PPA 后安装 python3.12"
+  echo "  uv：curl -LsSf https://astral.sh/uv/install.sh | sh && ~/.local/bin/uv python install 3.12"
+  echo "如果装好的命令不在 PATH 或名字不同，请指定路径："
+  echo "  sudo LAST30DAYS_PYTHON=/path/to/python3.12 bash deploy/daily-hot-install.sh"
   exit 1
 fi
-PY_VER=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
-PY_OK=$(python3 -c 'import sys; print(1 if sys.version_info >= (3, 12) else 0)')
-if [ "$PY_OK" != "1" ]; then
-  echo "当前 Python 版本为 $PY_VER，需要 3.12 或更高版本。"
-  exit 1
-fi
+PY_PATH=$(command -v "$PY_BIN")
+echo "使用 Python：$PY_PATH ($("$PY_PATH" --version 2>&1))"
 
 if ! command -v node >/dev/null 2>&1; then
   echo "未找到 node，请先完成 home-inventory 的云端部署。"
@@ -34,7 +45,8 @@ git -C "$SKILL_DIR" fetch --quiet origin
 git -C "$SKILL_DIR" checkout --quiet "$PIN"
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
-cp "$REPO_DIR/deploy/home-daily-hot.service" /etc/systemd/system/home-daily-hot.service
+sed "s|LAST30DAYS_PYTHON=python3|LAST30DAYS_PYTHON=$PY_PATH|" \
+  "$REPO_DIR/deploy/home-daily-hot.service" > /etc/systemd/system/home-daily-hot.service
 cp "$REPO_DIR/deploy/home-daily-hot.timer" /etc/systemd/system/home-daily-hot.timer
 systemctl daemon-reload
 systemctl enable --now home-daily-hot.timer

@@ -78,6 +78,15 @@ test('runProcess 收集 stdout、报错与超时', async () => {
   );
 });
 
+test('runProcess 支持追加环境变量', async () => {
+  const res = await runProcess({
+    command: process.execPath,
+    args: ['-e', 'process.stdout.write(process.env.DAILY_HOT_TEST_VAR || "")'],
+    env: { DAILY_HOT_TEST_VAR: '中文' },
+  });
+  assert.equal(res.stdout, '中文');
+});
+
 test('collectBoard 成功写入快照', async t => {
   const store = tmpStore(t);
   const at = new Date('2026-12-11T00:00:00.000Z');

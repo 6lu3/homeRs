@@ -206,6 +206,76 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
     for (const [d, m] of [[W, 'lunch'], [W2, 'dinner']]) await json('PUT', '/api/menu/meal', { date: d, meal: m, dishes: [] });
   }
 
+  // 饮食与锻炼：按成员和周保存。只在一周完全空白的临时库上测试写入。
+  {
+    const { buildWeek } = require('../public/fitness');
+    const start = '2040-01-02';
+    const [a, b] = (await call('GET', '/api/study/members')).body;
+    const url = '/api/fitness/week';
+    const read = (member, day = start) => call('GET', url + '?member=' + member + '&start=' + day);
+    const menu = () => call('GET', '/api/menu/week?start=' + start);
+    const key = { member: a.id, start };
+    assert((await fetch(BASE + url)).status === 401, '饮食与锻炼：需要登录');
+    assert((await read(999999)).status === 400 && (await read(a.id, '2040-02-31')).status === 400, '饮食与锻炼：校验成员和日期');
+    const current = await read(a.id);
+    assert(current.status === 200 && current.body.start === start, '饮食与锻炼：读取一周');
+    const empty = (await menu()).body.days.every(d => Object.values(d.meals).every(m => !m.length));
+    if (empty && !current.body.plan && !(await read(b.id)).body.plan) {
+      const veg = (await json('POST', '/api/items', { name: '西红柿', quantity: 4000, unit: '克' })).body;
+      const fish = (await json('POST', '/api/items', { name: '冰鲜石斑鱼', quantity: 8000, unit: '克' })).body;
+      const custom = { id: 'custom_fish', name: '石斑鱼', baseId: 'fish' };
+      const plan = buildWeek({
+        goal: 'bulk', kcal: 2300, protein: 120, diet: 'mixed', equipment: 'home', sessions: 3,
+        mealMode: 'fixed', stockMode: 'prefer', likedFoods: ['rice', custom.id, 'tomato'], excludedFoods: ['shrimp'], onlyLiked: true,
+        customFoods: [custom],
+      }, start, (await call('GET', '/api/items')).body);
+      const save = version => json('PUT', url, { ...key, version, plan });
+      r = await save(null);
+      assert(r.status === 200 && r.body.version, '饮食与锻炼：生成新计划');
+      const v1 = r.body.version;
+      plan.days[0].meals[0].done = true;
+      r = await save(v1);
+      assert(r.status === 200 && r.body.version !== v1, '饮食与锻炼：打卡后更新版本');
+      const version = r.body.version;
+      assert((await save(v1)).status === 409, '饮食与锻炼：拒绝覆盖其他设备的更新');
+      plan.days[0].meals[0].foods[0].grams = -10;
+      assert((await save(version)).status === 400, '饮食与锻炼：拒绝无效编辑');
+      const readBack = (await read(a.id, '2040-01-08')).body;
+      assert(readBack.plan.days[0].meals[0].done && readBack.version === version, '饮食与锻炼：周日读取同周打卡，错误编辑不影响记录');
+      const other = (await read(b.id)).body;
+      assert(!other.plan && !other.settings, '饮食与锻炼：另一成员不沿用此人的设置或打卡');
+      const next = (await read(a.id, '2040-01-09')).body;
+      assert(!next.plan && next.settings.kcal === 2300, '饮食与锻炼：空白下一周可沿用上周的目标');
+      assert(next.settings.mealMode === 'fixed' && next.settings.stockMode === 'prefer' && next.settings.onlyLiked &&
+        next.settings.likedFoods.includes('tomato') && next.settings.excludedFoods.includes('shrimp'), '饮食与锻炼：偏好和库存模式按成员沿用至下周');
+      assert(next.settings.customFoods[0].name === custom.name && next.settings.likedFoods.includes(custom.id),
+        '饮食与锻炼：自定义食材随喜好带入下周');
+      await json('PUT', '/api/menu/meal', { date: start, meal: 'lunch', dishes: [{ name: '保留原餐' }] });
+      const copy = () => json('POST', '/api/fitness/menu', { ...key, version });
+      assert((await copy()).body.added === 20 && (await copy()).body.added === 0, '饮食与锻炼：只填空餐，重复操作不重复导入');
+      const { days } = (await menu()).body;
+      assert(days[0].meals.lunch[0].name === '保留原餐' && days[0].meals.breakfast[0].ingredients[0].quantity > 0, '饮食与锻炼：保留原餐，复制食材克数');
+      assert(days[0].meals.dinner[0].ingredients.some(i => i.name === custom.name && i.item_id === fish.id),
+        '饮食与锻炼：复制自定义食材的名称并关联对应库存');
+      const preview = (await json('POST', '/api/menu/purchase/preview', { start })).body;
+      assert(preview.enough.some(g => g.name === '番茄' && g.item_id === veg.id && g.stock.quantity === 4000), '饮食与锻炼：复制后采购识别在库的西红柿，不扣库存');
+      assert(preview.enough.some(g => g.name === custom.name && g.item_id === fish.id && g.stock.quantity === 8000),
+        '饮食与锻炼：采购按自定义名称核对石斑鱼库存');
+      await json('PUT', `/api/items/${veg.id}`, { expires_at: '2040-01-03' });
+      const revised = (await json('POST', '/api/menu/purchase/preview', { start })).body;
+      assert(revised.enough.some(g => g.item_id === veg.id && g.servings === 5) &&
+        revised.need.some(g => g.name === '番茄' && g.servings === 15), '饮食与锻炼：复制后改为周二到期，周三至周日的番茄需另买');
+      await call('DELETE', `/api/items/${veg.id}?purge=1`);
+      await call('DELETE', `/api/items/${fish.id}?purge=1`);
+      assert((await json('DELETE', url, { ...key, version: v1 })).status === 409, '饮食与锻炼：旧版本不能删除');
+      await json('DELETE', url, { ...key, version });
+      assert(!(await read(a.id)).body.plan && (await menu()).body.days[0].meals.breakfast.length, '饮食与锻炼：删除个人计划不会删除已复制的菜单');
+      for (const day of days) for (const meal of Object.keys(day.meals)) {
+        await json('PUT', '/api/menu/meal', { date: day.date, meal, dishes: [] });
+      }
+    }
+  }
+
   // 学习计划（用远期日期，避免撞到真实数据）
   {
     // 成员：固定两位，可改名

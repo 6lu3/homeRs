@@ -206,6 +206,16 @@ if (!db.prepare('SELECT 1 FROM study_members LIMIT 1').get()) {
 }
 db.prepare('UPDATE study_plans SET member_id = (SELECT id FROM study_members ORDER BY sort, id LIMIT 1) WHERE member_id = 0').run();
 db.exec('CREATE INDEX IF NOT EXISTS idx_study_plans_member ON study_plans(member_id)');
+// 饮食与锻炼沿用家庭成员。每周只存一份目标、食材、训练与勾选快照。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS fitness_weeks (
+    member_id INTEGER NOT NULL REFERENCES study_members(id) ON DELETE CASCADE,
+    start TEXT NOT NULL,
+    version TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    PRIMARY KEY (member_id, start)
+  );
+`);
 // 学习项的可选总集数（0 = 未启用）与每天「学到第几集」的记录；列同样靠 ALTER 补上
 if (!db.prepare('PRAGMA table_info(study_items)').all().some(c => c.name === 'total_episodes')) {
   db.exec('ALTER TABLE study_items ADD COLUMN total_episodes INTEGER NOT NULL DEFAULT 0');
@@ -809,6 +819,18 @@ route('GET', /^\/api\/menu\/week$/, (req, res, _m, url) => {
   }
   json(res, 200, { start, end, days });
 });
+// 调用者开启事务。普通编辑先移除旧餐，复制个人计划时只填空餐。
+function insertMenuMeal(date, meal, dishes) {
+  const row = db.prepare('INSERT INTO menu_meals(date, meal) VALUES(?, ?) ON CONFLICT(date, meal) DO NOTHING').run(date, meal);
+  if (!row.changes) return false;
+  const insDish = db.prepare('INSERT INTO menu_dishes(meal_id, name, sort) VALUES(?, ?, ?)');
+  const insIng = db.prepare('INSERT INTO menu_ingredients(dish_id, name, item_id, quantity, unit) VALUES(?, ?, ?, ?, ?)');
+  dishes.forEach((d, i) => {
+    const dishId = insDish.run(row.lastInsertRowid, d.name, i).lastInsertRowid;
+    for (const g of d.ings) insIng.run(dishId, g.name, g.item_id, g.quantity, g.unit);
+  });
+  return true;
+}
 route('PUT', /^\/api\/menu\/meal$/, async (req, res) => {
   const b = (await readJson(req)) || {};
   const date = menuDate(b.date);
@@ -837,15 +859,7 @@ route('PUT', /^\/api\/menu\/meal$/, async (req, res) => {
   db.exec('BEGIN');
   try {
     db.prepare('DELETE FROM menu_meals WHERE date = ? AND meal = ?').run(date, b.meal);
-    if (clean.length) {
-      const mealId = db.prepare('INSERT INTO menu_meals(date, meal) VALUES(?, ?)').run(date, b.meal).lastInsertRowid;
-      const insDish = db.prepare('INSERT INTO menu_dishes(meal_id, name, sort) VALUES(?, ?, ?)');
-      const insIng = db.prepare('INSERT INTO menu_ingredients(dish_id, name, item_id, quantity, unit) VALUES(?, ?, ?, ?, ?)');
-      clean.forEach((d, i) => {
-        const dishId = insDish.run(mealId, d.name, i).lastInsertRowid;
-        for (const g of d.ings) insIng.run(dishId, g.name, g.item_id, g.quantity, g.unit);
-      });
-    }
+    if (clean.length) insertMenuMeal(date, b.meal, clean);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   const meal = db.prepare('SELECT id FROM menu_meals WHERE date = ? AND meal = ?').get(date, b.meal);
@@ -875,10 +889,10 @@ route('POST', /^\/api\/menu\/purchase\/preview$/, async (req, res) => {
   const start = menuWeekStart(b.start);
   const rows = weekMeals(start, menu.addDays(start, 6));
   const byMeal = dishesOfMeals(rows.map(r => r.id));
-  const dishes = rows.flatMap(r => byMeal.get(r.id) || []);
-  const items = db.prepare("SELECT id, name, quantity, unit FROM items WHERE deleted_at = ''").all();
+  const dishes = rows.flatMap(r => (byMeal.get(r.id) || []).map(d => ({ ...d, date: r.date })));
+  const items = db.prepare("SELECT id, name, quantity, unit, expires_at FROM items WHERE deleted_at = ''").all();
   const shopping = db.prepare('SELECT name FROM shopping_extra WHERE done = 0').all();
-  const out = menu.computePurchase({ dishes, items, shopping });
+  const out = menu.computePurchase({ dishes, items, shopping, today: localDate() });
   for (const k of Object.keys(out)) for (const line of out[k]) line.note = menu.buildNote(line);
   json(res, 200, out);
 });
@@ -1134,6 +1148,71 @@ route('PUT', /^\/api\/study\/progress$/, async (req, res) => {
   const dates = checkedByItem([item.id]).get(item.id);
   const p = study.progress(item, dates, date, localDate());
   json(res, 200, { item_id: item.id, date, checked: dates.includes(date), done: p.done, missed: p.missed, ...episodeFields(item, progressRecords([item.id]).get(item.id), date, p) });
+});
+
+// ---------- 饮食与锻炼 ----------
+const fitness = require('./public/fitness');
+const fitnessRow = db.prepare('SELECT plan, version FROM fitness_weeks WHERE member_id = ? AND start = ?');
+const fitnessConflict = () => new HttpError(409, '这周的计划已在其他页面变更，请刷新后再试');
+route('GET', /^\/api\/fitness\/week$/, (req, res, _m, url) => {
+  const member = studyMemberId(url.searchParams.get('member'));
+  const start = menuWeekStart(url.searchParams.get('start'));
+  const row = fitnessRow.get(member, start);
+  // 空白周只沿用此前最近一周的设置，不复制勾选。
+  const previous = !row && db.prepare('SELECT plan FROM fitness_weeks WHERE member_id = ? AND start < ? ORDER BY start DESC LIMIT 1').get(member, start);
+  json(res, 200, {
+    start, version: row?.version ?? null, plan: row ? JSON.parse(row.plan) : null,
+    settings: previous ? JSON.parse(previous.plan).settings : null,
+  });
+});
+route('PUT', /^\/api\/fitness\/week$/, async (req, res) => {
+  const b = (await readJson(req)) || {};
+  const member = studyMemberId(b.member), start = menuWeekStart(b.start);
+  let plan;
+  try { plan = fitness.cleanPlan(b.plan); } catch (e) { throw new HttpError(400, e.message); }
+  const version = crypto.randomUUID();
+  if (b.version !== null && typeof b.version !== 'string') throw new HttpError(400, '请提供计划版本');
+  const result = b.version === null
+    ? db.prepare('INSERT INTO fitness_weeks(member_id, start, version, plan) VALUES(?, ?, ?, ?) ON CONFLICT DO NOTHING')
+      .run(member, start, version, JSON.stringify(plan))
+    : db.prepare('UPDATE fitness_weeks SET version = ?, plan = ? WHERE member_id = ? AND start = ? AND version = ?')
+      .run(version, JSON.stringify(plan), member, start, b.version);
+  if (!result.changes) throw fitnessConflict();
+  json(res, 200, { plan, version });
+});
+route('DELETE', /^\/api\/fitness\/week$/, async (req, res) => {
+  const b = (await readJson(req)) || {};
+  const member = studyMemberId(b.member), start = menuWeekStart(b.start);
+  if (typeof b.version !== 'string') throw new HttpError(400, '请提供计划版本');
+  const result = db.prepare('DELETE FROM fitness_weeks WHERE member_id = ? AND start = ? AND version = ?').run(member, start, b.version);
+  if (!result.changes) throw fitnessConflict();
+  json(res, 200, { ok: true });
+});
+route('POST', /^\/api\/fitness\/menu$/, async (req, res) => {
+  const b = (await readJson(req)) || {};
+  const member = studyMemberId(b.member), start = menuWeekStart(b.start);
+  const today = localDate();
+  if (start < menu.purgeBefore(today)) throw new HttpError(400, '该周已超出每周菜单的保留期限');
+  let added = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const row = fitnessRow.get(member, start);
+    if (!row || row.version !== b.version) throw fitnessConflict();
+    const items = db.prepare("SELECT id, name, quantity, expires_at FROM items WHERE deleted_at = '' AND quantity > 0").all();
+    const plan = JSON.parse(row.plan);
+    const catalog = fitness.catalog(plan.settings.customFoods);
+    plan.days.forEach((day, i) => {
+      const date = menu.addDays(start, i);
+      const links = catalog.stockLinks(items, date > today ? date : today);
+      MEALS.forEach((meal, j) => {
+        const { name, foods } = day.meals[j];
+        const ings = foods.map(f => ({ name: catalog.foods[f.id].name, item_id: links.get(f.id) ?? null, quantity: f.grams, unit: '克' }));
+        if (insertMenuMeal(date, meal, [{ name, ings }])) added++;
+      });
+    });
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  json(res, 200, { added });
 });
 
 // 买回来了：数量补到最低库存（或指定数量）
@@ -1588,14 +1667,33 @@ route('POST', /^\/api\/report\/export$/, async (req, res) => {
 const { resolveConfig: resolveChatConfig, createChatService } = require('./lib/chat');
 const chat = createChatService({
   getConfig: () => resolveChatConfig(config.chat, process.env, reportCfg()),
-  dataDir: DATA_DIR,
+  dataDir: DATA_DIR, trustedOrigins: process.env.CHAT_TRUSTED_ORIGINS,
 });
+function requireChatJson(req) {
+  const ct = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (ct !== 'application/json') throw new HttpError(415, '问答请求需要 JSON 格式');
+}
+function chatSettings(method, pattern, action) {
+  route(method, pattern, async (req, res, [id]) => {
+    if (method !== 'GET') requireChatJson(req);
+    const body = method === 'POST' || method === 'PUT' ? await readJson(req) : null;
+    try { json(res, 200, await action(body, id)); }
+    catch (err) {
+      if (err instanceof ServiceError) throw new HttpError(err.status, err.message);
+      throw new HttpError(500, '处理模型配置失败');
+    }
+  });
+}
+chatSettings('GET', /^\/api\/chat\/providers$/, () => chat.listProviders());
+chatSettings('POST', /^\/api\/chat\/providers\/preview$/, body => chat.previewProvider(body));
+chatSettings('POST', /^\/api\/chat\/providers$/, body => chat.saveProvider(body));
+chatSettings('PUT', /^\/api\/chat\/providers\/([a-f0-9-]+)$/, (body, id) => chat.saveProvider(body, id));
+chatSettings('DELETE', /^\/api\/chat\/providers\/([a-f0-9-]+)$/, (_body, id) => chat.deleteProvider(id));
 route('GET', /^\/api\/chat\/status$/, async (req, res, _m, url) => {
   json(res, 200, await chat.status({ refresh: url.searchParams.get('refresh') === '1' }));
 });
 route('POST', /^\/api\/chat\/respond$/, async (req, res) => {
-  const ct = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  if (ct !== 'application/json') throw new HttpError(415, '问答请求需要 JSON 格式');
+  requireChatJson(req);
   const body = await readJson(req);
   const client = new AbortController();
   const onClose = () => client.abort();

@@ -76,6 +76,76 @@ test('中转站错误不泄露 key，并保留状态码', async () => {
   await assert.rejects(() => backend5.listModels(), /未配置/);
 });
 
+test('图片参考图：JSON 附加 image 字段或 multipart 图片编辑接口', async () => {
+  const seedream = findProfile([...models.models.values()], 'doubao-seedream-4-5-251128');
+  const dataUrl = 'data:image/png;base64,iVBORw0KGgo=';
+  // 1) JSON /v1/images/generations 带 image 字段
+  const jsonCalls = [];
+  const b1 = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY,
+    fetchImpl: async (url, opts) => {
+      jsonCalls.push({ url, opts });
+      return jsonRes({ data: [{ url: 'https://cdn.example.com/out.png' }] });
+    },
+  });
+  const r1 = await b1.submit({ prompt: '改成夜景', resolution: '1024x1024', imageDataUrl: dataUrl }, { profile: seedream });
+  assert.equal(r1.imageUrl, 'https://cdn.example.com/out.png');
+  assert.equal(r1.statusRaw, 'succeeded');
+  assert.equal(jsonCalls[0].url, 'https://token.sanlingsk.com/v1/images/generations');
+  const sent = JSON.parse(jsonCalls[0].opts.body);
+  assert.equal(sent.image, dataUrl);
+  assert.equal(sent.size, '1024x1024');
+
+  // 2) gpt-image 默认走 multipart /v1/images/edits
+  const gpt = findProfile([...models.models.values()], 'gpt-image-2');
+  let formCall = null;
+  const b2 = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY,
+    fetchImpl: async (url, opts) => {
+      formCall = { url, opts };
+      return jsonRes({ data: [{ b64_json: 'QUJD' }] });
+    },
+  });
+  const r2 = await b2.submit({ prompt: '加一点雨', resolution: '1024x1024', imageDataUrl: dataUrl }, { profile: gpt });
+  assert.equal(r2.imageB64, 'QUJD');
+  assert.equal(formCall.url, 'https://token.sanlingsk.com/v1/images/edits');
+  assert.ok(formCall.opts.body instanceof FormData);
+  assert.equal(formCall.opts.body.get('model'), 'gpt-image-2');
+  assert.equal(formCall.opts.body.get('prompt'), '加一点雨');
+  assert.equal(formCall.opts.body.get('size'), '1024x1024');
+  assert.equal(formCall.opts.body.get('n'), '1');
+  const imgFile = formCall.opts.body.get('image');
+  assert.ok(imgFile && typeof imgFile === 'object');
+  assert.equal(imgFile.type, 'image/png');
+
+  // 3) JSON 接口返回参数/路径类 4xx 时自动回退到 multipart
+  const fallbackCalls = [];
+  const logs = [];
+  const b3 = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY, log: m => logs.push(String(m)),
+    fetchImpl: async (url, opts) => {
+      fallbackCalls.push({ url, opts });
+      if (url.endsWith('/v1/images/generations')) return jsonRes({ error: { message: 'unknown field: image' } }, 400);
+      return jsonRes({ data: [{ url: 'https://cdn.example.com/fallback.png' }] });
+    },
+  });
+  const r3 = await b3.submit({ prompt: 'x', resolution: '1024x1024', imageDataUrl: dataUrl }, { profile: seedream });
+  assert.equal(r3.imageUrl, 'https://cdn.example.com/fallback.png');
+  assert.equal(fallbackCalls.length, 2);
+  assert.equal(fallbackCalls[0].url, 'https://token.sanlingsk.com/v1/images/generations');
+  assert.equal(fallbackCalls[1].url, 'https://token.sanlingsk.com/v1/images/edits');
+  assert.ok(logs.some(l => l.includes('图片参考图') && !l.includes(KEY)));
+
+  // 4) 内容审核类 400 不回退，避免重复提交
+  let modCalls = 0;
+  const b4 = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY,
+    fetchImpl: async () => { modCalls++; return jsonRes({ error: { message: 'content_moderation rejected' } }, 400); },
+  });
+  await assert.rejects(() => b4.submit({ prompt: 'x', resolution: '1024x1024', imageDataUrl: dataUrl }, { profile: gpt }), /content_moderation/);
+  assert.equal(modCalls, 1);
+});
+
 test('按模型家族路由到注册表，未注册模型回退通用后端', () => {
   const a = { name: 'a' }, b = { name: 'b' };
   const reg = createBackendRegistry({ backends: { sanling: a, official: b }, familyBackend: { generic: 'sanling', kling: 'official' } });

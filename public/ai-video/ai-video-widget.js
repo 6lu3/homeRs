@@ -64,6 +64,7 @@
     };
     if (kind === 'image') {
       payload.size = String(src.size || src.resolution || '').trim();
+      if (src.imageId) payload.image_id = String(src.imageId);
     } else {
       payload.duration = Number(src.duration);
       payload.resolution = String(src.resolution || '').trim();
@@ -775,6 +776,7 @@
     var parts = [];
     if (profile.kind === 'image') {
       parts.push('图片生成');
+      if (profile.supportsImage) parts.push('可附参考图/垫图');
       parts.push(profile.sizes.join(' / '));
     } else {
       parts.push(profile.requiresImage ? '图生视频 · 需要参考图' : (profile.supportsImage ? '文生视频 · 可附参考图' : '文生视频'));
@@ -852,18 +854,29 @@
   AiVideoStudio.prototype.renderUpload = function (profileArg) {
     var profile = profileArg || this.currentProfile();
     var field = this.$('#upload-field');
-    var supports = !!(profile && profile.kind !== 'image' && profile.supportsImage);
+    var supports = !!(profile && profile.supportsImage);
     field.hidden = !supports;
     if (!supports) return;
     var up = this._state.upload;
-    this.$('#upload-req').hidden = !profile.requiresImage;
+    var isImage = profile.kind === 'image';
+    this.$('#upload-label').textContent = isImage ? '参考图片（垫图）' : '参考图片';
+    this.$('#upload-req').textContent = profile.requiresImage ? '必填' : '可选';
+    this.$('#upload-req').hidden = false;
     this.$('#dz-empty').hidden = !!up;
     this.$('#dz-preview').hidden = !up;
     this.$('#dz-loading').hidden = !(up && !up.id);
+    var emptyTip = this.$('#dz-empty').querySelector('.dz-tip');
+    var emptyHint = this.$('#dz-empty').querySelector('.hint');
+    if (emptyTip) emptyTip.textContent = isImage ? '点击或拖拽参考图到这里' : (profile.requiresImage ? '上传一张图片作为视频首帧' : '点击或拖拽图片到这里（可选首帧参考）');
+    if (emptyHint) emptyHint.textContent = profile.requiresImage
+      ? '支持 PNG / JPEG / WebP，最大 10MB，也可直接粘贴截图'
+      : (isImage ? '上传后将基于这张图片修改或生成，支持 PNG / JPEG / WebP，最大 10MB' : '支持 PNG / JPEG / WebP，最大 10MB，也可直接粘贴截图');
     if (up) {
       this.$('#upload-thumb').src = up.previewUrl || '';
       this.$('#upload-name').textContent = up.name + ' · ' + formatBytes(up.size);
-      this.$('#upload-tip').textContent = up.id ? '图片已就绪，将作为视频首帧参考' : '正在上传并校验图片…';
+      this.$('#upload-tip').textContent = up.id
+        ? (isImage ? '图片已就绪，将作为参考图进行生成' : (profile.requiresImage ? '图片已就绪，将作为视频首帧生成' : '图片已就绪，将作为首帧参考生成视频'))
+        : '正在上传并校验图片…';
     }
   };
 
@@ -937,7 +950,7 @@
         profile = this._state.models.find(function (m) { return m.id === retryOf.model; }) || null;
         if (!profile) throw new Error('该任务使用的模型当前不可用');
         if (retryOf.kind === 'image' || isImageTask(retryOf)) {
-          payload = buildTaskPayload({ kind: 'image', model: profile.id, prompt: retryOf.prompt, size: retryOf.resolution });
+          payload = buildTaskPayload({ kind: 'image', model: profile.id, prompt: retryOf.prompt, size: retryOf.resolution, imageId: retryOf.imageId || '' });
         } else {
           payload = buildTaskPayload({
             kind: 'video', model: profile.id, prompt: retryOf.prompt,
@@ -954,7 +967,15 @@
         if (!prompt) throw new Error('请填写提示词');
         if (Array.from(prompt).length > profile.maxPromptLength) throw new Error('提示词不能超过 ' + profile.maxPromptLength + ' 个字符');
         if (profile.kind === 'image') {
-          payload = buildTaskPayload({ kind: 'image', model: profile.id, prompt: prompt, size: st.size || profile.defaultSize });
+          var imgUpload = profile.supportsImage ? st.upload : null;
+          if (profile.requiresImage && (!imgUpload || !imgUpload.id)) {
+            throw new Error(imgUpload && !imgUpload.id ? '参考图片仍在上传，请稍候' : '该模型需要先上传一张参考图片');
+          }
+          payload = buildTaskPayload({
+            kind: 'image', model: profile.id, prompt: prompt,
+            size: st.size || profile.defaultSize,
+            imageId: imgUpload && imgUpload.id ? imgUpload.id : '',
+          });
         } else {
           var duration = this.resolveDuration(profile);
           var supportsImage = !!profile.supportsImage;
@@ -1021,8 +1042,11 @@
       this.renderResolution(profile);
     }
     this.updatePromptHint();
-    if (profile.requiresImage && task.hasImage) {
-      this.showFormError('已复用提示词与参数；如需重新生成图生视频，请重新上传参考图片。');
+    if (task.hasImage) {
+      this.clearUpload();
+      this.showFormError(profile.kind === 'image'
+        ? '已复用提示词与参数；如需基于原参考图生成，请重新上传参考图片。'
+        : '已复用提示词与参数；如需继续使用参考图，请重新上传。');
     }
     this.$('#prompt').focus();
   };

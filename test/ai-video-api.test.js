@@ -315,10 +315,10 @@ test('参考图片上传与图生视频：校验格式/归属，提交时携带 
     assert.equal(r.status, 400);
     assert.equal(r.body.code, 'invalid_image');
 
-    // 普通文生视频模型不接受参考图片
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '镜头推进', image_id: imageId } });
-    assert.equal(r.status, 400);
-    assert.match(r.body.error, /不支持导入参考图片/);
+    // 普通文生视频模型也可附带可选参考图片
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '镜头推进', duration: 5, resolution: '720p', image_id: imageId } });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.task.hasImage, true);
 
     // 正常图生视频任务
     r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'i2v_720', prompt: '镜头推进', duration: 5, resolution: '720p', image_id: imageId } });
@@ -336,5 +336,39 @@ test('参考图片上传与图生视频：校验格式/归属，提交时携带 
     assert.ok(seen);
     assert.equal(seen.imageDataUrl.startsWith('data:image/png;base64,'), true);
     assert.equal(seen.imageDataUrl, `data:image/png;base64,${makePng().toString('base64')}`);
+  } finally { ctx.server.close(); }
+});
+
+test('图片生成支持参考图（垫图）并传给上游', async () => {
+  const ctx = await setup();
+  try {
+    let up = await uploadRaw(ctx.base, makePng());
+    assert.equal(up.status, 201);
+    const imageId = up.body.upload.id;
+
+    // 图生视频模型仍要求必填图片
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'i2v_720', prompt: '镜头推进' } });
+    assert.equal(r.status, 400);
+
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'gpt-image-2', prompt: '把背景改成夜景', size: '1024x1024', image_id: imageId } });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.task.kind, 'image');
+    assert.equal(r.body.task.hasImage, true);
+    const id = r.body.task.id;
+    const done = await waitTask(ctx, id);
+    assert.equal(done.body.task.status, 'succeeded');
+    assert.equal(done.body.task.kind, 'image');
+
+    let seen = null;
+    for (const t of ctx.mod.backends.mock.state.tasks.values()) {
+      if (t.request && typeof t.request.imageDataUrl === 'string') seen = t.request;
+    }
+    assert.ok(seen);
+    assert.equal(seen.imageDataUrl, `data:image/png;base64,${makePng().toString('base64')}`);
+
+    // 其他用户仍不能借用这张图片
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { cookie: 'inv_session=ok2', body: { model: 'gpt-image-2', prompt: 'x', image_id: imageId } });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.code, 'invalid_image');
   } finally { ctx.server.close(); }
 });

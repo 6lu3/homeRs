@@ -34,6 +34,9 @@ test('按模型 profile 校验参数，非法参数返回明确错误', () => {
   const i2v = findProfile(models, 'i2v_720');
   assert.equal(i2v.supportsImage, true);
   assert.equal(i2v.requiresImage, true);
+  // 普通文生视频模型也支持可选参考图
+  assert.equal(kling.supportsImage, true);
+  assert.equal(kling.requiresImage, false);
   assert.deepEqual(validateTaskParams(i2v, { prompt: '镜头推进', duration: 5, resolution: '720p' }), { prompt: '镜头推进', duration: 5, resolution: '720p' });
 });
 
@@ -48,7 +51,15 @@ test('图片模型 profile：尺寸校验与公开字段', () => {
   assert.throws(() => validateTaskParams(img, { prompt: 'x', size: '999x999' }), /图片尺寸只支持/);
   const pub = publicProfile(img);
   assert.equal(pub.kind, 'image');
+  assert.equal(pub.supportsImage, true);
+  assert.equal(pub.imageField, 'image');
+  assert.equal(pub.imageEditMode, 'multipart');
   assert.deepEqual(pub.sizes, ['1024x1024', '1536x1024', '1024x1536']);
+  const seedream = findProfile(models, 'doubao-seedream-4-5-251128');
+  assert.equal(seedream.supportsImage, true);
+  assert.equal(seedream.imageEditMode, 'json');
+  // 显式关闭参考图的模型保持不支持
+  assert.equal(normalizeProfile({ id: 'x-img', kind: 'image', supportsImage: false }, { supportsImage: true }).supportsImage, false);
   const i2vPub = publicProfile(findProfile(models, 'i2v'));
   assert.equal(i2vPub.supportsImage, true);
   assert.equal(i2vPub.requiresImage, true);
@@ -132,6 +143,9 @@ test('上游响应解析与成本字段兼容', () => {
   assert.deepEqual(imgBody, { model: 'gpt-image-2', prompt: '猫', size: '1024x1024', n: 1 });
   const i2vBody = buildSubmitBody(normalizeProfile({ id: 'i2v', supportsImage: true, requiresImage: true }, {}), { prompt: '动起来', duration: 5, resolution: '720p', imageDataUrl: 'data:image/png;base64,QUJD' });
   assert.equal(i2vBody.image, 'data:image/png;base64,QUJD');
+  const imgRefBody = buildSubmitBody(normalizeProfile({ id: 'doubao-seedream-4-5-251128', kind: 'image', supportsImage: true, sizes: ['1024x1024'], defaultSize: '1024x1024' }, {}), { prompt: '改成夜景', resolution: '1024x1024', imageDataUrl: 'data:image/png;base64,QUJD' });
+  assert.equal(imgRefBody.image, 'data:image/png;base64,QUJD');
+  assert.equal(imgRefBody.size, '1024x1024');
   assert.equal(extractCost({ data: { cost: 1.5 } }).amount, 1.5);
   assert.equal(extractCost({ data: { usage: { credits: '2' } } }).amount, 2);
   const bad = extractCost({ data: { cost: 'abc' } });

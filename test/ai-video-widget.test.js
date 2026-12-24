@@ -17,6 +17,9 @@ test('前端组件纯函数：状态文案、请求体、重试建议', () => {
   assert.deepEqual(widget.buildTaskPayload({ kind: 'image', model: 'gpt-image-2', prompt: ' 赛博猫 ', size: '1536x1024' }), {
     model: 'gpt-image-2', prompt: '赛博猫', size: '1536x1024',
   });
+  assert.deepEqual(widget.buildTaskPayload({ kind: 'image', model: 'gpt-image-2', prompt: ' 改成夜景 ', size: '1024x1024', imageId: 'up-2' }), {
+    model: 'gpt-image-2', prompt: '改成夜景', size: '1024x1024', image_id: 'up-2',
+  });
   // 模式分组：文生 / 图生视频 / 图片
   const groups = widget.groupModelsByMode([
     { id: 'kling-v3', kind: 'video', supportsImage: false, requiresImage: false },

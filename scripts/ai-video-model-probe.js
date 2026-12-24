@@ -73,7 +73,8 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crc]);
 }
 
-// 生成一张 64x64 纯色 PNG 作为图生视频模型的参考图（data URL），与前端上传后的发送格式一致。
+// 生成一张纯色 PNG 作为图生视频模型的参考图（data URL），与前端上传后的发送格式一致。
+// --with-image 时使用 512x512，避免 Kling 等模型因图片尺寸过小拒绝。
 function makePngDataUrl(size = 64) {
   const w = size;
   const h = size;
@@ -121,7 +122,7 @@ function pickProbeParams(profile, opts = {}) {
     : (lowestResolution(resolutions) || profile.defaultResolution || '720p');
   const request = { model: profile.id, prompt, duration, resolution };
   if (profile.supportsImage !== false && (profile.requiresImage || opts.withImage)) {
-    request.imageDataUrl = makePngDataUrl(64);
+    request.imageDataUrl = makePngDataUrl(opts.withImage ? 512 : 64);
   }
   return request;
 }
@@ -172,12 +173,18 @@ async function probeModel(backend, profile, config, opts = {}) {
   const intervalMs = Number(opts.intervalMs) || config.pollIntervalMs || 5000;
   const started = Date.now();
   const elapsed = () => Date.now() - started;
-  const ok = () => ({ model: profile.id, kind, status: 'usable', ms: elapsed() });
+  let imageVariant = '';
+  const ok = () => {
+    const out = { model: profile.id, kind, status: 'usable', ms: elapsed() };
+    if (imageVariant) out.imageVariant = imageVariant;
+    return out;
+  };
   const failed = (code, message) => ({ model: profile.id, kind, status: 'failed', code: code || 'upstream_failed', message: message || '上游返回失败', ms: elapsed() });
 
   let res;
   try {
     res = await backend.submit(request, { profile });
+    if (res && res.imageVariant) imageVariant = res.imageVariant;
   } catch (err) {
     const c = classifyError(err, { phase: 'submit' });
     return failed(c.code, describeError(c, err));
@@ -343,7 +350,7 @@ async function main() {
     for (const p of selected) {
       const req = pickProbeParams(p, args);
       const shown = Object.assign({}, req);
-      if (shown.imageDataUrl) shown.imageDataUrl = '<64x64 PNG data URL>';
+      if (shown.imageDataUrl) shown.imageDataUrl = '<PNG data URL>';
       const listed = relayIds ? (relayIds.has(p.id) ? '中转站已列出' : '中转站未列出') : '中转站清单未知';
       console.log('  - ' + p.id + ' [' + (p.kind === 'image' ? 'image' : 'video') + '] ' + listed + '  ' + JSON.stringify(shown));
     }
@@ -372,6 +379,9 @@ async function main() {
   const grouped = groupProbeResults(results);
   console.log('\n===== 探测汇总（用时 ' + ((Date.now() - startedAt) / 1000).toFixed(0) + 's）=====');
   console.log('可用（' + grouped.usable.length + '）：' + (grouped.usable.map(r => r.model).join(', ') || '无'));
+  for (const r of grouped.usable) {
+    if (r.imageVariant) console.log('  - ' + r.model + ' 参考图格式：' + r.imageVariant);
+  }
   console.log('不可用（' + grouped.failed.length + '）：' + (grouped.failed.map(r => r.model).join(', ') || '无'));
   for (const r of grouped.failed) console.log('  - ' + r.model + ' [' + r.code + '] ' + r.message);
   if (grouped.unlisted.length) console.log('中转站未列出（' + grouped.unlisted.length + '）：' + grouped.unlisted.map(r => r.model).join(', '));

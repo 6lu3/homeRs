@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { TokenSanlingBackend, createBackendRegistry } = require('../lib/ai-video/backend');
+const { TokenSanlingBackend, createBackendRegistry, buildSubmitBody } = require('../lib/ai-video/backend');
 const { loadModelConfig, findProfile, normalizeProfile } = require('../lib/ai-video/models');
 const path = require('node:path');
 
@@ -207,4 +207,70 @@ test('按模型家族路由到注册表，未注册模型回退通用后端', ()
   assert.equal(reg.forModel('sora-2'), a);
   assert.equal(reg.forModel('veo3.1'), a);
   assert.equal(reg.forModel('whatever'), a);
+});
+
+test('视频参考图字段格式适配：base64/数组与失败自动回退', async () => {
+  const dataUrl = 'data:image/png;base64,QUJD';
+  const base = normalizeProfile({ id: 'kling-x', family: 'kling', supportsImage: true, durations: [5], resolutions: ['720p'] }, models.defaults);
+  // 配置为 base64 时发送原始 base64
+  const kBody = buildSubmitBody(Object.assign({}, base, { imageField: 'image', imageFormat: 'base64', imageAsArray: false }), { prompt: 'p', duration: 5, resolution: '720p', imageDataUrl: dataUrl });
+  assert.equal(kBody.image, 'QUJD');
+  // Vidu：images 数组
+  const vBody = buildSubmitBody(Object.assign({}, base, { id: 'viduq2', family: 'vidu', imageField: 'images', imageFormat: 'base64', imageAsArray: true }), { prompt: 'p', duration: 5, resolution: '720p', imageDataUrl: dataUrl });
+  assert.deepEqual(vBody.images, ['QUJD']);
+  // 默认仍为 data URL
+  const wBody = buildSubmitBody(base, { prompt: 'p', duration: 5, resolution: '720p', imageDataUrl: dataUrl });
+  assert.equal(wBody.image, dataUrl);
+
+  // 配置里 Kling / Vidu 已按模型设置参考图格式
+  const kling = findProfile([...models.models.values()], 'kling-v3');
+  const vidu = findProfile([...models.models.values()], 'viduq2');
+  assert.equal(kling.imageFormat, 'base64');
+  assert.equal(vidu.imageField, 'images');
+  assert.equal(vidu.imageAsArray, true);
+  assert.equal(vidu.imageFormat, 'base64');
+
+  // Kling 首次 data URL 被拒（图片解码失败）→ 自动改用 base64 成功
+  const calls = [];
+  const backend = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY,
+    fetchImpl: async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      calls.push(body);
+      if (body.image === dataUrl) return jsonRes({ error: { message: '图片解码失败。' } }, 400);
+      if (body.image === 'QUJD') return jsonRes({ code: 'success', data: { task_id: 't1', status: 'queued' } });
+      return jsonRes({ error: { message: 'unexpected' } }, 400);
+    },
+  });
+  const ok = await backend.submit({ prompt: 'p', duration: 5, resolution: '720p', imageDataUrl: dataUrl }, { profile: base });
+  assert.equal(ok.upstreamTaskId, 't1');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].image, dataUrl);
+  assert.equal(calls[1].image, 'QUJD');
+  assert.equal(ok.imageVariant, 'image/base64');
+
+  // Vidu 缺 Images → 自动换 images 数组
+  const vCalls = [];
+  const vb = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY,
+    fetchImpl: async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      vCalls.push(body);
+      if (!Array.isArray(body.images)) return jsonRes({ error: { message: 'The request is missing the required parameter `Images`.' } }, 400);
+      return jsonRes({ code: 'success', data: { task_id: 't2', status: 'queued' } });
+    },
+  });
+  const vok = await vb.submit({ prompt: 'p', duration: 5, resolution: '720p', imageDataUrl: dataUrl }, { profile: Object.assign({}, base, { id: 'viduq2', family: 'vidu' }) });
+  assert.equal(vok.upstreamTaskId, 't2');
+  assert.ok(Array.isArray(vCalls[vCalls.length - 1].images));
+  assert.ok(vCalls.length >= 2);
+
+  // 非参考图类参数错误不重试
+  let nonImgCalls = 0;
+  const nb = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY,
+    fetchImpl: async () => { nonImgCalls++; return jsonRes({ error: { message: 'Duration枚举值3，不在允许范围[5 10]' } }, 400); },
+  });
+  await assert.rejects(() => nb.submit({ prompt: 'p', duration: 5, resolution: '720p', imageDataUrl: dataUrl }, { profile: base }));
+  assert.equal(nonImgCalls, 1);
 });

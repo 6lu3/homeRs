@@ -54,6 +54,9 @@ test('探测脚本：选择最小参数与参考图', () => {
     durations: [5, 10], defaultDuration: 5, resolutions: ['720p'], defaultResolution: '720p',
   }, { withImage: true });
   assert.match(withImg.imageDataUrl, /^data:image\/png;base64,/);
+  const withImgPng = Buffer.from(withImg.imageDataUrl.split(',')[1], 'base64');
+  assert.equal(withImgPng.readUInt32BE(16), 512);
+  assert.equal(withImgPng.readUInt32BE(20), 512);
   const noImg = probe.pickProbeParams({
     id: 'kling-v3', kind: 'video', family: 'kling', requiresImage: false, supportsImage: true,
     durations: [5, 10], defaultDuration: 5, resolutions: ['720p'], defaultResolution: '720p',

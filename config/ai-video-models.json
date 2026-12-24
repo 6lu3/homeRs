@@ -1,5 +1,5 @@
 {
-  "_comment": "AI 创作模型白名单与参数 profile。前端只展示这里 enabled 且 GET /v1/models 实际返回的模型。kind=video 为视频，kind=image 为图片；supportsImage 控制是否可导入参考图（文生视频为可选附参考图，图生视频 requiresImage=true 为必填，图片模型作为垫图/参考图），imageField 为发送参考图的字段名，imageEditMode 为图片参考图优先走 json（/v1/images/generations 附加 image 字段）还是 multipart（/v1/images/edits）。真实联调后请按中转站实际响应调整 durations/resolutions/sizes/imageField/imageEditMode。",
+  "_comment": "AI 创作模型白名单与参数 profile。前端只展示这里 enabled 且 GET /v1/models 实际返回的模型。kind=video 为视频，kind=image 为图片；supportsImage 控制是否可导入参考图（文生视频为可选附参考图，图生视频 requiresImage=true 为必填，图片模型作为垫图/参考图），imageField 为发送参考图的字段名，imageEditMode 为图片参考图优先走 json（/v1/images/generations 附加 image 字段）还是 multipart（/v1/images/edits）。真实联调后请按中转站实际响应调整 durations/resolutions/sizes/imageField/imageEditMode。 视频模型参考图还可配置 imageFormat（data_url 或 base64）与 imageAsArray（是否数组）；Kling 使用 image + base64，Vidu 使用 images + base64 数组，Wan 使用 image + data_url。",
   "defaults": {
     "family": "generic",
     "kind": "video",
@@ -50,7 +50,10 @@
       "defaultDuration": 5,
       "allowCustomDuration": false,
       "minDuration": 5,
-      "maxDuration": 10
+      "maxDuration": 10,
+      "imageField": "image",
+      "imageFormat": "base64",
+      "imageAsArray": false
     },
     {
       "id": "kling-v2-6",
@@ -68,7 +71,10 @@
       "defaultDuration": 5,
       "allowCustomDuration": false,
       "minDuration": 5,
-      "maxDuration": 10
+      "maxDuration": 10,
+      "imageField": "image",
+      "imageFormat": "base64",
+      "imageAsArray": false
     },
     {
       "id": "kling-v3",
@@ -86,7 +92,10 @@
         "720p",
         "1080p"
       ],
-      "maxPromptLength": 2500
+      "maxPromptLength": 2500,
+      "imageField": "image",
+      "imageFormat": "base64",
+      "imageAsArray": false
     },
     {
       "id": "wan3.0-video",
@@ -122,7 +131,10 @@
         "720p",
         "1080p"
       ],
-      "maxPromptLength": 2000
+      "maxPromptLength": 2000,
+      "imageField": "images",
+      "imageFormat": "base64",
+      "imageAsArray": true
     },
     {
       "id": "viduq3-pro",
@@ -138,7 +150,10 @@
         "720p",
         "1080p"
       ],
-      "maxPromptLength": 2000
+      "maxPromptLength": 2000,
+      "imageField": "images",
+      "imageFormat": "base64",
+      "imageAsArray": true
     },
     {
       "id": "viduq3-turbo",
@@ -154,7 +169,10 @@
         "720p",
         "1080p"
       ],
-      "maxPromptLength": 2000
+      "maxPromptLength": 2000,
+      "imageField": "images",
+      "imageFormat": "base64",
+      "imageAsArray": true
     },
     {
       "id": "gpt-image-2",

@@ -38,5 +38,13 @@ test('错误分类：审核/参数/鉴权不重试，限流/5xx/网络可重试'
   assert.equal(classifyError({ message: 'insufficient balance', status: 402 }).code, 'insufficient_balance');
   assert.equal(classifyError({ message: 'insufficient balance', status: 402 }).retryable, false);
   assert.equal(classifyError(new UpstreamError('下载地址指向内网', { code: 'ssrf_blocked' }), { phase: 'download' }).code, 'unsafe_url');
+  // HTTP 200 业务错误码：保留上游信息、不重试；限流/繁忙类才重试
+  const biz = classifyError(new UpstreamError('任务不存在', { status: 200, code: '404' }), { phase: 'poll' });
+  assert.equal(biz.code, 'upstream_error');
+  assert.equal(biz.retryable, false);
+  assert.equal(biz.message, '任务不存在');
+  const busy = classifyError(new UpstreamError('系统繁忙，请稍后再试', { status: 200, code: '1' }), { phase: 'poll' });
+  assert.equal(busy.code, 'rate_limited');
+  assert.equal(busy.retryable, true);
   assert.equal(classifyError(new UpstreamError('下载地址指向内网', { code: 'ssrf_blocked' }), { phase: 'download' }).retryable, false);
 });

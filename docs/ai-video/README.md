@@ -280,7 +280,7 @@ location /api/ai-video/ {
 | GET | `/api/ai-video/tasks/{id}/events` | SSE 进度推送（`event: task`，15 秒心跳） |
 | GET | `/api/ai-video/files/{id}?exp=&sig=[&download=1]` | 签名下载/预览视频（`video/mp4`）或图片（`image/png`）（需登录 + 任务归属 + 签名） |
 
-错误响应统一 `{error, code}`；常见状态码：`400 invalid_params`、`401 unauthorized`、`403 csrf_failed/csrf_origin/invalid_signature`、`404 not_found`、`429 quota_exceeded/concurrency_exceeded`、`503 not_configured`。
+错误响应统一 `{error, code}`；上游 HTTP 200 但业务码非 0/200 的响应会保留上游报错，其中限流/繁忙类自动重试，其余直接失败并展示原因（不再按未知异常空转）。常见状态码：`400 invalid_params`、`401 unauthorized`、`403 csrf_failed/csrf_origin/invalid_signature`、`404 not_found`、`429 quota_exceeded/concurrency_exceeded`、`503 not_configured`。
 
 ### curl 示例
 

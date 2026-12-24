@@ -146,6 +146,60 @@ test('图片参考图：JSON 附加 image 字段或 multipart 图片编辑接口
   assert.equal(modCalls, 1);
 });
 
+test('中转站业务成功码 success 与 New API 轮询结构解析', async () => {
+  const profile = findProfile([...models.models.values()], 'wan3.0-video');
+  const resultUrl = 'https://cdn.example.com/out.mp4?Expires=1&Signature=abc';
+  const calls = [];
+  const backend = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY,
+    fetchImpl: async (url, opts) => {
+      calls.push({ url, opts });
+      if (opts.method === 'POST') {
+        return jsonRes({ code: 'success', message: '', data: { task_id: 'task_x', status: 'queued' } });
+      }
+      if (url.endsWith('/task_fail')) {
+        return jsonRes({ code: 'success', message: '', data: { task_id: 'task_fail', status: 'FAILURE', fail_reason: '服务内部错误，请重试。', result_url: '服务内部错误，请重试。' } });
+      }
+      if (url.endsWith('/task_nested')) {
+        return jsonRes({ code: 'success', message: '', data: { data: { output: { task_status: 'SUCCEEDED', video_url: 'https://cdn.example.com/nested.mp4' } } } });
+      }
+      return jsonRes({
+        code: 'success', message: '',
+        data: {
+          id: 232227, task_id: 'task_x', status: 'SUCCESS', fail_reason: '',
+          result_url: resultUrl, progress: '100%',
+          data: { model: 'wan3.0-video', output: { task_status: 'SUCCEEDED', video_url: 'https://cdn.example.com/inner.mp4' } },
+        },
+      });
+    },
+  });
+  const submitted = await backend.submit({ prompt: '猫', duration: 5, resolution: '720p' }, { profile });
+  assert.equal(submitted.upstreamTaskId, 'task_x');
+  assert.equal(submitted.statusRaw, 'queued');
+
+  const polled = await backend.poll('task_x', { profile });
+  assert.equal(polled.statusRaw, 'SUCCESS');
+  assert.equal(polled.videoUrl, resultUrl);
+  assert.equal(polled.errorMessage, '');
+
+  // 失败任务保留上游 fail_reason
+  const failed = await backend.poll('task_fail', { profile });
+  assert.equal(failed.statusRaw, 'FAILURE');
+  assert.match(failed.errorMessage, /服务内部错误/);
+
+  // 顶层缺字段时从 data.data.output 兜底提取
+  const nested = await backend.poll('task_nested', { profile });
+  assert.equal(nested.statusRaw, 'SUCCEEDED');
+  assert.equal(nested.videoUrl, 'https://cdn.example.com/nested.mp4');
+
+  // 非成功字符串码仍视为业务错误
+  const bad = new TokenSanlingBackend({
+    baseUrl: 'https://token.sanlingsk.com', apiKey: KEY,
+    fetchImpl: async () => jsonRes({ code: 'error', message: '任务不存在' }),
+  });
+  await assert.rejects(() => bad.poll('task_x', { profile }), /任务不存在/);
+});
+
 test('按模型家族路由到注册表，未注册模型回退通用后端', () => {
   const a = { name: 'a' }, b = { name: 'b' };
   const reg = createBackendRegistry({ backends: { sanling: a, official: b }, familyBackend: { generic: 'sanling', kling: 'official' } });

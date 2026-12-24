@@ -104,8 +104,16 @@ test('探测脚本：判定图片与视频任务的可用性', async () => {
   const videoProfile = { id: 'vid', kind: 'video', supportsImage: true, requiresImage: false, durations: [3, 5], resolutions: ['480p'], defaultResolution: '480p', defaultSequence: 5 };
   const cfg = { pollIntervalMs: 1, imageTimeoutMs: 1000, pollIntervalMs: 1 };
 
+  // 模型已关闭参考图时，显式要求参考图的探测直接判失败且不提交
+  const noRefProfile = { id: 'vid', kind: 'video', supportsImage: false, requiresImage: false, durations: [4], resolutions: ['720p'], defaultDuration: 4, defaultResolution: '720p' };
+  let noRefSubmitted = false;
+  let r = await probe.probeModel({ submit: async () => { noRefSubmitted = true; return { statusRaw: 'queued', upstreamTaskId: 'x' }; } }, noRefProfile, cfg, { withImage: true });
+  assert.equal(r.status, 'failed');
+  assert.equal(r.code, 'image_not_supported');
+  assert.equal(noRefSubmitted, false);
+
   // 图片同步返回成功
-  let r = await probe.probeModel({
+  r = await probe.probeModel({
     submit: async () => ({ statusRaw: 'SUCCESS', imageUrl: 'https://cdn.example.com/a.png' }),
   }, imageProfile, cfg, {});
   assert.equal(r.status, 'usable');

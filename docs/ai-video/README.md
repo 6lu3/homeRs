@@ -5,7 +5,7 @@
 - **文生视频**：提交 prompt / 模型 / 时长（预设档位 + 自定义 2~30 秒整数）/ 分辨率，后端通过第三方中转站创建异步任务、轮询状态、下载视频、FFmpeg 合成并写入画面可见水印与文件 metadata 隐式标识、落盘到本地对象存储，最后返回需要登录 + 签名才能访问的 URL。
 - **图生视频**：先 `POST /api/ai-video/uploads` 上传参考图片（PNG / JPEG / WebP，后端按文件头识别真实类型、默认上限 10MB），再把 `image_id` 随任务提交；后端校验图片归属后按模型 profile 的 `imageField` / `imageFormat` / `imageAsArray` 编码传给上游（默认 data URL；Kling 原始 base64；Vidu `images` 数组；万相 data URL），遇到图片解码/缺字段类参数错误会自动尝试其他常见格式。
 - **图片生成**：图片模型走 `/v1/images/generations`，同步返回 URL 或 base64；也可上传参考图（垫图）按图片做修改/再生成——后端支持两种中转站接口并自动回退：JSON `/v1/images/generations` 附加 `image` data URL 字段，或 multipart `/v1/images/edits`（可通过 `imageEditMode` 指定优先方式）。生成后下载/解码并用 FFmpeg 叠加可见水印，写入 PNG 隐式标识（tEXt / iTXt 块），落盘为 `.png` 供签名预览与下载。
-- **所有视频模型可选参考图**：文生视频模型默认 `supportsImage: true`，可附带一张参考图作为首帧/垫图；图生视频模型（`requiresImage: true`）为必填。
+- **参考图能力按模型区分**：Kling（3 个）与万相 `wan3.0-video` 支持可选参考图（首帧参考），也支持「修改此视频」提取首帧反复修改；Vidu 系列经探测其中转站图生视频链路不传参考图（始终报缺少 `Images`），已设置 `supportsImage: false`，仅支持文生视频。
 
 前端提供原生 Web Component（Shadow DOM 样式隔离），只通过首页「AI 创作」同级页内视图使用，不再提供独立页面。
 
@@ -91,7 +91,7 @@
    - 合成/存储失败不自动重试（FFmpeg 配置问题重试无意义），失败原因写入任务。
 
 10. **按模型参数 profile**
-    - `config/ai-video-models.json` 维护每个模型的 `kind`（video / image）、`durations/resolutions/defaultDuration/defaultResolution/allowCustomDuration/minDuration/maxDuration`、`sizes/defaultSize`、`supportsImage/requiresImage/imageField/imageFormat/imageAsArray`、`maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。当前配置只保留经真实探测可用的模型：视频 `kling-v2-5-turbo`、`kling-v2-6`、`kling-v3`、`wan3.0-video`、`viduq2`、`viduq3-pro`、`viduq3-turbo`，图片 `gpt-image-2`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`；其中 Kling v2.5 / v2.6 只支持 5/10 秒固定档位（`allowCustomDuration:false`）。中转站模型列表会变化，可用 `scripts/ai-video-model-probe.js` 重新探测后调整配置。
+    - `config/ai-video-models.json` 维护每个模型的 `kind`（video / image）、`durations/resolutions/defaultDuration/defaultResolution/allowCustomDuration/minDuration/maxDuration`、`sizes/defaultSize`、`supportsImage/requiresImage/imageField/imageFormat/imageAsArray`、`maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。当前配置只保留经真实探测可用的模型：视频 `kling-v2-5-turbo`、`kling-v2-6`、`kling-v3`、`wan3.0-video`、`viduq2`、`viduq3-pro`、`viduq3-turbo`，图片 `gpt-image-2`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`；其中 Kling v2.5 / v2.6 只支持 5/10 秒固定档位（`allowCustomDuration:false`）；Kling 参考图使用 `image` + 原始 base64，万相使用 `image` + data URL，Vidu 系列 `supportsImage:false`。中转站模型列表会变化，可用 `scripts/ai-video-model-probe.js` 重新探测后调整配置。
     - 提交前按 profile 校验，非法参数返回 400 与明确中文提示；视频支持预设档位与自定义整数时长（默认 2~30 秒，Sora/Veo 等固定档位模型可通过 `allowCustomDuration:false` 关闭），图片校验 `size`。
     - 启动后调用 `GET /v1/models` 探测实际模型：只暴露 **配置文件里声明且启用、并且中转站实际返回** 的模型（不会把中转站的文字等其他模型带进列表）；配置里 `enabled:false` 可禁用；探测失败回退配置文件里启用的模型。缓存 5 分钟。需要新增模型时在 `config/ai-video-models.json` 中增加一项。
     - **TODO/适配点**：`lib/ai-video/backend.js` 的 `buildSubmitBody` 中 Kling/Sora/Veo/万相/Seedance/Vidu 字段名（如 Sora 可能用 `seconds`/`size`）以及图生视频图片字段名/编码（由 `imageField` / `imageFormat` / `imageAsArray` 控制，并对图片类参数错误自动尝试其他常见格式）标注了 TODO；图片接口路径与同步/异步返回格式同样标注 TODO，真实联调后按中转站实际响应修改，不改业务层。
@@ -242,7 +242,7 @@ location /api/ai-video/ {
 登录后从首页「AI 创作」入口进入。`index.html` 已加载 `ai-video-widget.js` 并挂载 `<ai-video-studio>`，不再提供独立页面。
 
 - **播放优化**：成品文件接口支持 HTTP Range（206 / 416 / HEAD）与私有缓存，FFmpeg 已启用 `faststart`；作品库卡片只显示静态占位，不再批量加载 `<video>`，点击后加载到结果区并滚动定位/自动播放。
-- **修改此视频**：已生成视频的结果区提供「修改此视频」按钮，调用 `POST /api/ai-video/tasks/{id}/frame` 用 FFmpeg 提取首帧作为参考图，自动恢复原提示词与参数，用户补充修改描述后重新生成；新视频仍可继续提取首帧修改，形成可反复迭代的链条（中转站无原生视频编辑接口，本质是首帧参考图 + 提示词修改）。
+- **修改此视频**：已生成视频的结果区（Kling / 万相模型）提供「修改此视频」按钮，调用 `POST /api/ai-video/tasks/{id}/frame` 用 FFmpeg 提取首帧作为参考图，自动恢复原提示词与参数，用户补充修改描述后重新生成；新视频仍可继续提取首帧修改，形成可反复迭代的链条（中转站无原生视频编辑接口，本质是首帧参考图 + 提示词修改）。
 
 ### 5.2 嵌入现有页面
 

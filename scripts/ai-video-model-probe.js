@@ -181,6 +181,9 @@ async function probeModel(backend, profile, config, opts = {}) {
     return out;
   };
   const failed = (code, message) => ({ model: profile.id, kind, status: 'failed', code: code || 'upstream_failed', message: message || '上游返回失败', ms: elapsed() });
+  if ((opts.withImage || opts.imageUrl) && profile.supportsImage === false) {
+    return failed('image_not_supported', '该模型配置为不支持参考图（未提交任务）');
+  }
 
   let res;
   try {

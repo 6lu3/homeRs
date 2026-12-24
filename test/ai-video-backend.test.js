@@ -225,10 +225,14 @@ test('视频参考图字段格式适配：base64/数组与失败自动回退', a
   // 配置里 Kling / Vidu 已按模型设置参考图格式
   const kling = findProfile([...models.models.values()], 'kling-v3');
   const vidu = findProfile([...models.models.values()], 'viduq2');
+  assert.equal(kling.supportsImage, true);
   assert.equal(kling.imageFormat, 'base64');
-  assert.equal(vidu.imageField, 'images');
-  assert.equal(vidu.imageAsArray, true);
-  assert.equal(vidu.imageFormat, 'base64');
+  const wan = findProfile([...models.models.values()], 'wan3.0-video');
+  assert.equal(wan.supportsImage, true);
+  assert.equal(wan.imageField, 'image');
+  assert.equal(wan.imageFormat, 'data_url');
+  // Vidu 图生视频参考图在中转站不可用，配置已关闭
+  assert.equal(vidu.supportsImage, false);
 
   // Kling 首次 data URL 被拒（图片解码失败）→ 自动改用 base64 成功
   const calls = [];

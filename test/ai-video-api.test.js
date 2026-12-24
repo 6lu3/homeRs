@@ -372,3 +372,26 @@ test('图片生成支持参考图（垫图）并传给上游', async () => {
     assert.equal(r.body.code, 'invalid_image');
   } finally { ctx.server.close(); }
 });
+
+test('额度配置变更对已有用户生效，失败任务不占每日额度', async () => {
+  const ctx = await setup();
+  try {
+    const r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '额度测试' } });
+    assert.equal(r.status, 201);
+    const id = r.body.task.id;
+
+    const u1 = ctx.mod.store.ensureUser('owner', { dailyLimit: 5, maxConcurrent: 2 });
+    assert.equal(u1.daily_limit, 5);
+    // 配置从 5 调到 50 后，已有用户同步更新
+    const u2 = ctx.mod.store.ensureUser('owner', { dailyLimit: 50, maxConcurrent: 3 });
+    assert.equal(u2.daily_limit, 50);
+    assert.equal(u2.max_concurrent, 3);
+
+    const since = new Date(ctx.clock.t - 24 * 3600 * 1000).toISOString();
+    assert.equal(ctx.mod.store.countTasksSince(u2.id, since), 1);
+    ctx.db.prepare("UPDATE aiv_tasks SET status = 'failed' WHERE id = ?").run(id);
+    assert.equal(ctx.mod.store.countTasksSince(u2.id, since), 0);
+    ctx.db.prepare("UPDATE aiv_tasks SET status = 'succeeded' WHERE id = ?").run(id);
+    assert.equal(ctx.mod.store.countTasksSince(u2.id, since), 1);
+  } finally { ctx.server.close(); }
+});

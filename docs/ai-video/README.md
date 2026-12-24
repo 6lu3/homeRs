@@ -1,0 +1,372 @@
+# AI 视频生成模块
+
+在现有个人网站（零依赖 Node.js + 内置 SQLite + Cookie 会话 + systemd）中新增 AI 视频生成能力：登录用户提交 prompt / 模型 / 时长 / 分辨率，后端通过第三方中转站创建异步任务、轮询状态、下载视频、FFmpeg 合成并写入显式水印与隐式 metadata、落盘到本地对象存储，最后返回需要登录 + 签名才能访问的 URL。前端提供原生 Web Component（Shadow DOM 样式隔离）与独立页面 `/ai-video.html`。
+
+> 中转站：`https://token.sanlingsk.com`，创建 `POST /v1/video/generations`，查询 `GET /v1/video/generations/{task_id}`，鉴权 `Authorization: Bearer <API_KEY>`，模型探测 `GET /v1/models`。API Key 只存在服务端环境变量，不进入前端、仓库、日志或浏览器请求。
+
+---
+
+## 1. 集成假设清单（需要你确认）
+
+| 项 | 当前假设 | 未确认时的适配方式 |
+|---|---|---|
+| 前端框架 | 原生 JS + HTML（现有 `public/` 静态页） | 提供 Web Component，可嵌入 React/Vue/原生任意页面 |
+| 登录体系 | 现有 `inv_session` Cookie 会话（`server.js` 的 `isAuthed`） | `createAiVideoModule({ isAuthed, getUserId })` 可换成你的会话/JWT 校验 |
+| 后端 | 现有 `server.js`（Node.js ≥ 22.13，零依赖） | 若换 FastAPI 等，可保持 `/api/ai-video/*` 协议不变，仅替换后端实现 |
+| 数据库 | 现有 `data/inventory.db`（`node:sqlite`），表前缀 `aiv_` | 迁移到 PostgreSQL 只需替换 `lib/ai-video/store.js` |
+| 对象存储 | 本地磁盘 `data/ai-video/videos/` + 后端签名下载 | `lib/ai-video/storage.js` 接口可换 S3/OSS/COS |
+| 部署方式 | 单机 systemd（现有 `home-inventory.service`）+ FFmpeg | 提供 `deploy/ai-video-install.sh` 与 systemd drop-in；多实例部署需改用外部队列/共享存储 |
+| 域名与反代 | 同域部署，Nginx 把 `/api/ai-video/*` 反代到 Node | 示例见 `deploy/nginx-ai-video.conf`；跨域仅允许个人网站域名并配置 Cookie/Token |
+| 用户模型 | 现有站点是单密码单用户，映射为 `user_key='owner'` | 多用户时通过 `getUserId(req)` 返回稳定用户标识，模块按 `user_key` 独立限额 |
+
+---
+
+## 2. 关键技术决策（选择、理由、替代方案、风险、何时换回）
+
+1. **后端语言与框架：Node.js（现有 `server.js`）**
+   - 理由：个人网站已经是 Node.js，复用登录、SQLite、静态服务、systemd 和测试方式，零新增依赖；FFmpeg 用子进程调用，不阻塞事件循环。
+   - 替代：FastAPI + Python 子服务（需要额外进程、反代和鉴权桥接）。
+   - 风险：CPU 密集型 FFmpeg 会占用单机资源；已通过并发上限与超时控制。
+   - 何时换回：需要复杂任务编排、多机部署或 Python 生态 SDK 时，可改为 FastAPI 并保持 HTTP 协议不变。
+
+2. **任务队列：SQLite 持久化 + 进程内 worker 轮询**
+   - 理由：单机小流量场景下 Celery+Redis 过重；SQLite 表天然支持重启恢复、租约与重试，零依赖。
+   - 替代：Celery/RQ/Arq/Dramatiq、systemd timer 脚本、外部消息队列。
+   - 风险：只能单实例消费（租约可防止同进程重复处理，但多实例需共享 DB 并接受 SQLite 写锁）；轮询有 2 秒级延迟。
+   - 何时换回：多实例部署或任务量明显上升时，换 Redis + BullMQ/Celery。
+
+3. **数据库：复用现有 `inventory.db`**
+   - 理由：避免引入第二套数据库和迁移成本；所有新表以 `aiv_` 前缀隔离：`aiv_users`、`aiv_tasks`、`aiv_cost_ledger`、`aiv_model_profiles`。
+   - 替代：独立 PostgreSQL / SQLite 文件。
+   - 风险：与现有库共享写入锁；WAL 模式下单机可接受。备份沿用现有 `data/` 备份即可。
+   - 何时换回：需要多实例并发写或审计规模变大时迁移到 PostgreSQL。
+
+4. **对象存储：本地磁盘 + 后端签名 URL**
+   - 理由：不暴露存储桶、不需要额外服务；下载必须登录且签名有效，避免公开裸奔。
+   - 替代：S3/OSS/COS/MinIO（需引入依赖与凭据管理）。
+   - 风险：磁盘容量与备份风险；已提供 `storage.putFile/pathFor/delete` 接口，换 S3 只改适配器。备份请把 `data/ai-video/` 纳入现有备份脚本。
+   - 何时换回：多实例共享或需要 CDN 分发时换 S3 兼容存储并改为预签名 URL。
+
+5. **部署形态：现有 systemd 单服务**
+   - 理由：与现有部署一致，FFmpeg 作为子进程可直接使用宿主二进制；避免 docker-compose 引入额外运维。
+   - 替代：docker-compose（Node + Redis + MinIO）、Serverless（长任务/FFmpeg 不适合）。
+   - 风险：单机故障时任务由租约恢复，正在合成的任务会重新轮询/下载；生产建议加监控。
+   - 何时换回：多服务编排或需要隔离 FFmpeg 资源时用 docker-compose。
+
+6. **鉴权与 CSRF：复用 Cookie 会话 + 同域校验**
+   - 用户身份：`isAuthed(req)` 通过现有 `inv_session` Cookie 校验，`getUserId(req)` 映射为 `user_key`。
+   - CSRF：Cookie 为 `HttpOnly; SameSite=Lax`；所有写请求额外要求 `X-Requested-With: ai-video`，并校验 `Origin` 与 `Host` 同源；`POST /tasks` 要求 `Content-Type: application/json`。
+   - 替代：JWT Header、双提交 Cookie。
+   - 风险：第三方脚本无法直接带自定义头，API 调用方需按文档加头；跨域嵌入需单独配置允许来源。
+
+7. **前端接入：原生 Web Component（Shadow DOM）**
+   - 理由：现有站点无构建链；Web Component 可直接嵌入任意页面且样式完全隔离；同时提供独立页面 `/ai-video.html`。
+   - 替代：React/Vue 组件（需要打包）；iframe（隔离强但高度通信麻烦）。
+   - 限制：需要现代浏览器（支持 Custom Elements / Shadow DOM / EventSource）；低版本浏览器降级为轮询。
+
+8. **状态归一化与状态机**
+   - 内部状态：`queued → submitting → submitted/processing → succeeded | failed`。
+   - 上游字面量映射（不区分大小写）：
+     - `pending/queued/submitted/created/waiting/...` → `queued`
+     - `processing/running/in_progress/in-progress/generating/...` → `processing`
+     - `success/succeed/succeeded/completed/done/finished/...` → `succeeded`
+     - `failed/failure/error/cancelled/canceled/expired/timeout/rejected/blocked` → `failed`
+     - 审核相关（`content_moderation/content_filter/sensitive/nsfw/policy/safety/blocked/...`）→ `failed` + `error_code=content_moderation`
+   - **未知状态 → `unknown`，绝不判失败**：继续轮询直到成功或超过 `AI_VIDEO_POLL_TIMEOUT_MS`（默认 15 分钟），超时标记 `timeout`。
+   - 网络抖动：轮询阶段网络错误/5xx/429 计入 `poll_errors`，指数退避重试，不误杀任务；只有超过截止时间才失败。
+   - 内容审核拦截：直接失败且 `retryable=false`，不自动重试，提示用户修改提示词。
+   - 上游说成功但未给视频地址：保持 `processing` 继续轮询到截止时间，不提前判失败。
+
+9. **重试策略**
+   - 提交阶段：仅对 429/5xx/网络错误重试（默认最多 2 次，`AI_VIDEO_SUBMIT_MAX_ATTEMPTS`）；400/401/403/404/422、内容审核、余额不足不重试；**提交超时不重试**（结果可能已创建，避免重复扣费），标记 `submit_timeout` 提示用户确认历史任务。
+   - 轮询阶段：网络错误、429、5xx 可重试并指数退避（上限 `AI_VIDEO_POLL_MAX_BACKOFF_MS`）；4xx、审核、404 不重试。
+   - 下载阶段：网络错误/5xx/超时可重试（默认 2 次）；SSRF 校验失败、文件过大、非 2xx 4xx 不重试。
+   - 合成/存储失败不自动重试（FFmpeg 配置问题重试无意义），失败原因写入任务。
+
+10. **按模型参数 profile**
+    - `config/ai-video-models.json` 维护每个模型的 `durations/resolutions/defaultDuration/defaultResolution/maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。
+    - 提交前按 profile 校验，非法参数返回 400 与明确中文提示。
+    - 启动后调用 `GET /v1/models` 探测实际模型：探测成功时以实际返回为准（未在配置里的模型自动获得通用 profile，`source: probe`）；配置里 `enabled:false` 可禁用；探测失败回退配置文件。缓存 5 分钟。
+    - **TODO/适配点**：`lib/ai-video/backend.js` 的 `buildSubmitBody` 中 Kling/Sora/Veo 字段名（如 Sora 可能用 `seconds`/`size`）标注了 TODO；真实联调后按中转站实际响应修改，不改业务层。
+
+11. **前后端通信：SSE + 轮询降级**
+    - 默认 `GET /api/ai-video/tasks/{id}/events`（SSE，`X-Accel-Buffering: no`，15 秒心跳），断线/不支持 EventSource 时组件自动降级为 2 秒轮询。
+    - 替代：WebSocket（需要额外升级配置与心跳）、纯轮询（实时性稍差）。
+    - 反向代理注意：Nginx 需 `proxy_buffering off; proxy_read_timeout 3600s;`（示例已给出）。
+
+12. **下载与存储链路**
+    - 上游返回成功且带 `video_url` 后，worker **立即**下载到临时目录 → FFmpeg 合成 → 原子移动到 `data/ai-video/videos/<taskId>.mp4` → 删除临时文件。不长期依赖上游 URL。
+    - 下载前做 SSRF 校验：仅 http/https、禁止 URL 认证信息、限制端口（默认 80/443）、DNS 解析后所有地址必须为公网（拦截回环/私网/链路本地/保留/组播/IPv6 ULA 等）、逐跳校验重定向（最多 3 跳）、流式写入并限制大小与超时。
+    - 下载 URL 是后端签名地址 `/api/ai-video/files/{id}?exp=...&sig=...`，签名绑定 `taskId + userId + 过期时间`（HMAC-SHA256），且仍要求登录 Cookie 与任务归属校验；支持 `&download=1` 返回 `Content-Disposition: attachment`。
+    - 存储目录不通过静态服务器暴露，避免桶公开裸奔。
+
+13. **成本账本**
+    - 表 `aiv_cost_ledger`：`task_id, user_id, stage(submit|retry|poll), attempt, amount, currency, parse_status(parsed|missing|parse_failed), raw_json, created_at`。
+    - 每次提交尝试记录 `submit`；可重试失败调度重试时记录 `retry`；轮询有成本字段或到达终态时记录 `poll`。
+    - 字段兼容：`cost/total_cost/totalCost/amount/price/credits/credit/usage_cost/fee`，以及 `data.*`、`usage.*`、`data.usage.*`。
+    - 字段缺失记 0（`missing`）；无法解析为数字记 0（`parse_failed`）并保留截断的原始响应（`raw_json`）。`aiv_tasks.cost_total` 累加已解析金额。
+
+14. **测试策略**
+    - 全部自动化测试使用 `MockBackend` + 假 FFmpeg 脚本 + 假视频下载响应，离线、不烧钱、可重复。
+    - 覆盖：参数校验、状态归一化（Kling/Sora/未知）、错误分类、轮询网络异常不误杀、完整链路（创建→mock 成功→下载→FFmpeg→落盘→签名 URL）、成本账本（提交/轮询/重试/解析失败）、鉴权 401、超额 429、CSRF、SSE、SSRF、日志脱敏、前端组件纯函数。
+    - **必须真实联调**：真实中转站 API Key 跑一条 5 秒 720p 的 Kling 任务，验证提交字段、状态字面量、返回的视频 URL 字段、成本字段与最终成品水印。脚本见 `scripts/ai-video-real-acceptance.js`。
+
+---
+
+## 3. 文件树（新增/修改）
+
+```
+.env.example                          # 环境变量示例（服务端）
+config/ai-video-models.json           # 模型参数 profile 配置（可增删模型）
+lib/ai-video/
+  config.js                           # 环境变量解析与默认值
+  log.js                              # 日志脱敏、prompt 指纹
+  status.js                           # 状态归一化、错误分类、错误类型
+  models.js                           # profile 加载/合并/参数校验
+  url-guard.js                        # SSRF 防护与受限下载
+  backend.js                          # 后端接口、中转站适配器、按模型注册表
+  mock-backend.js                     # Mock 后端（测试/本地不烧钱）
+  store.js                            # SQLite 数据层（aiv_* 表）
+  ffmpeg.js                           # FFmpeg 水印 + metadata 合成
+  storage.js                          # 本地对象存储 + 签名 URL
+  worker.js                           # 任务状态机、重试、成本账本、后处理
+  index.js                            # HTTP 路由、鉴权/CSRF、额度、SSE、下载
+public/ai-video/ai-video-widget.js    # Web Component（Shadow DOM）
+public/ai-video.html                  # 独立页面 /ai-video.html
+scripts/ai-video-real-acceptance.js   # 真实联调验收脚本
+deploy/ai-video-install.sh            # 安装 FFmpeg/字体/环境文件/drop-in
+deploy/ai-video.env.example           # 同 .env.example（说明用）
+deploy/home-inventory-ai-video.conf   # systemd drop-in
+deploy/nginx-ai-video.conf            # 同域反代示例（含 SSE）
+test/ai-video-models.test.js
+test/ai-video-status.test.js
+test/ai-video-url-guard.test.js
+test/ai-video-ffmpeg.test.js
+test/ai-video-backend.test.js
+test/ai-video-worker.test.js
+test/ai-video-api.test.js
+test/ai-video-widget.test.js
+test/helpers/ai-video.js
+server.js                             # 仅新增 /api/ai-video/* 前缀分流、启动/停止 worker
+public/app.js                         # 首页新增「AI 视频」入口按钮（跳转 /ai-video.html）
+package.json                          # npm test 加入 AI 视频测试
+docs/ai-video/README.md               # 本文档
+```
+
+数据表（均在现有 `data/inventory.db` 内，`aiv_` 前缀）：
+
+- `aiv_users(id, user_key, daily_limit, max_concurrent, created_at, updated_at)`
+- `aiv_tasks(id, user_id, model, family, prompt, prompt_hash, prompt_length, duration, resolution, status, upstream_task_id, upstream_status_raw, progress, upstream_video_url, stored_key, stored_bytes, error_code, error_message, retryable, attempt_submit, attempt_poll, poll_errors, next_poll_at, lease_until, worker_id, created_at, updated_at, started_at, finished_at, cost_total)`
+- `aiv_cost_ledger(id, task_id, user_id, stage, attempt, amount, currency, parse_status, raw_json, created_at)`
+- `aiv_model_profiles(model, profile_json, updated_at)`
+
+---
+
+## 4. 启动与部署
+
+### 4.1 环境要求
+
+- Node.js ≥ 22.13（现有要求）
+- FFmpeg（含 `libx264`、`drawtext` 滤镜，Debian/Ubuntu 用 `ffmpeg` 包）
+- 中文字体（`fonts-noto-cjk`，水印“AI 生成”需要）
+- 可选：`ffprobe`（验收脚本检查 metadata）
+
+### 4.2 本地启动
+
+```bash
+# 1) 生成测试环境变量（不要提交真实 Key）
+cp .env.example .env
+# 编辑 .env：AI_VIDEO_BACKEND=mock 可本地不烧钱演示；真实使用填 AI_VIDEO_API_KEY
+
+# 2) Node 22 可直接加载 .env 启动（或手动 export）
+node --no-warnings --env-file=.env server.js
+```
+
+打开 `http://localhost:3000/` 登录后，首页点击「AI 视频」或直接访问 `http://localhost:3000/ai-video.html`。
+
+### 4.3 systemd 部署（推荐，与现有站点一致）
+
+```bash
+cd /opt/home-inventory
+git pull
+
+# 安装 ffmpeg、fonts-noto-cjk、创建 /etc/home-inventory/ai-video.env、安装 drop-in 并重启
+sudo bash deploy/ai-video-install.sh
+
+# 编辑环境变量，填入真实中转站 Key
+sudo nano /etc/home-inventory/ai-video.env
+sudo chmod 600 /etc/home-inventory/ai-video.env
+
+# 重启并查看日志
+sudo systemctl restart home-inventory
+sudo journalctl -u home-inventory -f
+curl -s http://127.0.0.1:3000/api/ai-video/health
+```
+
+> 安全：`/etc/home-inventory/ai-video.env` 仅 root 可读；不要写进仓库、systemd 单元文件或前端。`AI_VIDEO_SIGN_SECRET` 留空时会自动使用现有 `data/config.json` 的会话密钥，也可单独生成。
+
+### 4.4 Nginx 反向代理
+
+参考 `deploy/nginx-ai-video.conf`：同域把 `/api/ai-video/` 反代到 `http://127.0.0.1:3000`，并关闭缓冲支持 SSE：
+
+```nginx
+location /api/ai-video/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 3600s;
+    proxy_buffering off;
+    proxy_cache off;
+    client_max_body_size 1m;
+}
+```
+
+跨域场景（不推荐）：只允许个人网站域名，并确保 Cookie 为 `SameSite=None; Secure` 或改用 Authorization Token；当前实现默认同域，跨域需自行扩展 CORS 白名单。
+
+---
+
+## 5. 前端嵌入说明
+
+### 5.1 独立页面（默认）
+
+访问 `/ai-video.html`（首页已有「AI 视频」入口）。页面加载 `ai-video-widget.js` 并挂载 `<ai-video-studio>`。
+
+### 5.2 嵌入现有页面
+
+在任意已登录页面的 HTML 中：
+
+```html
+<script src="/ai-video/ai-video-widget.js"></script>
+<ai-video-studio api-base="/api/ai-video" history-limit="20" default-model="kling-v1-6"></ai-video-studio>
+```
+
+- 组件使用 Shadow DOM，内部样式不会污染全局；同时读取宿主 CSS 变量（`--primary`、`--card`、`--border`、`--muted` 等）并带默认值。
+- 组件只请求同域 `/api/ai-video/*`，带 Cookie，写请求带 `X-Requested-With: ai-video`。
+- 功能：模型选择（参数从后端动态获取）、prompt 输入、时长/分辨率联动、提交、SSE 进度（断线自动降级轮询）、结果预览与下载、错误提示与重试建议、历史任务列表。
+- 事件：`ai-video-task`（创建成功）、`ai-video-done`（任务终态），均为 `bubbles: true` 的 CustomEvent，便于宿主页面监听。
+- React/Vue 接入：在组件 `useEffect`/`onMounted` 中创建 `<ai-video-studio>` 元素并设置 `api-base` 属性即可；或直接放脚本标签 + 自定义元素，不需要打包。
+
+---
+
+## 6. API 说明
+
+统一前缀：`/api/ai-video`。除健康检查外均需现有登录 Cookie；所有写请求必须带 `X-Requested-With: ai-video`（同域 `Origin` 校验），`POST` 需要 `Content-Type: application/json`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/ai-video/health` | 健康检查（公开）：`{ok, enabled, ready, backend, time}` |
+| GET | `/api/ai-video/models` | 可用模型与参数 profile |
+| POST | `/api/ai-video/tasks` | 创建任务 `{model, prompt, duration, resolution}` → 201 `{task}` |
+| GET | `/api/ai-video/tasks?limit=20&offset=0` | 历史任务列表 |
+| GET | `/api/ai-video/tasks/{id}` | 查询任务 |
+| GET | `/api/ai-video/tasks/{id}/events` | SSE 进度推送（`event: task`，15 秒心跳） |
+| GET | `/api/ai-video/files/{id}?exp=&sig=[&download=1]` | 签名下载/预览视频（需登录 + 任务归属 + 签名） |
+
+错误响应统一 `{error, code}`；常见状态码：`400 invalid_params`、`401 unauthorized`、`403 csrf_failed/csrf_origin/invalid_signature`、`404 not_found`、`429 quota_exceeded/concurrency_exceeded`、`503 not_configured`。
+
+### curl 示例
+
+```bash
+# 1) 登录拿 Cookie
+curl -c cookies.txt -H 'Content-Type: application/json' \
+  -d '{"password":"你的登录密码"}' http://localhost:3000/api/login
+
+# 2) 查看模型
+curl -b cookies.txt http://localhost:3000/api/ai-video/models
+
+# 3) 创建任务
+curl -b cookies.txt -H 'Content-Type: application/json' -H 'X-Requested-With: ai-video' \
+  -d '{"model":"kling-v1-6","prompt":"一只橘猫在海边看日落","duration":5,"resolution":"720p"}' \
+  http://localhost:3000/api/ai-video/tasks
+
+# 4) 查询任务（把 <id> 换成上一步返回的 task.id）
+curl -b cookies.txt http://localhost:3000/api/ai-video/tasks/<id>
+
+# 5) SSE 进度
+curl -N -b cookies.txt http://localhost:3000/api/ai-video/tasks/<id>/events
+
+# 6) 历史
+curl -b cookies.txt 'http://localhost:3000/api/ai-video/tasks?limit=20'
+```
+
+任务对象字段：`id, model, family, prompt, duration, resolution, status, progress, createdAt, updatedAt, startedAt, finishedAt, retryable, error:{code,message,retryable}|null, costTotal, previewUrl?, downloadUrl?`。上游任务 ID、上游原始状态和视频 URL 不返回给前端。
+
+---
+
+## 7. 测试命令与预期结果
+
+```bash
+# AI 视频相关全部测试（离线 Mock，不调用真实中转站）
+node --test \
+  test/ai-video-models.test.js test/ai-video-status.test.js \
+  test/ai-video-url-guard.test.js test/ai-video-ffmpeg.test.js \
+  test/ai-video-backend.test.js test/ai-video-worker.test.js \
+  test/ai-video-api.test.js test/ai-video-widget.test.js
+
+# 完整项目测试
+npm test
+```
+
+预期：AI 视频测试全部通过；`npm test` 仅保留上游既有的 `test/chat.test.js` Windows 文件权限位断言失败（与本模块无关）。
+
+### 真实联调验收
+
+```bash
+# 先部署并配置好 AI_VIDEO_API_KEY，重启服务后执行：
+INVENTORY_PASSWORD='你的登录密码' AI_VIDEO_ACCEPT_BASE='http://你的站点' \
+  node scripts/ai-video-real-acceptance.js
+```
+
+脚本会：登录 → 检查 `/health` 与模型列表 → 创建 `kling-v1-6` 5 秒 720p 任务 → 轮询到成功 → 下载签名 URL 成品 → 用 `ffprobe` 检查 metadata 中的 `ai_generated`/“AI 生成”标识（若安装）。预期输出“验收通过”。
+
+若中转站真实返回字段与预期不同，修改 `lib/ai-video/backend.js` 的提取候选键或 `buildSubmitBody`，在本文档记录实际字段，并补充对应解析测试。
+
+---
+
+## 8. 切换到官方 SDK
+
+业务层只依赖 `VideoBackend` 接口：
+
+```js
+// lib/ai-video/backend.js
+{
+  name: 'kling-official',
+  ready() { ... },
+  async submit(request, { profile, task }) -> { upstreamTaskId, statusRaw, errorCode, errorMessage, videoUrl, progress, cost, raw },
+  async poll(upstreamTaskId, { task }) -> { statusRaw, errorCode, errorMessage, videoUrl, progress, cost, raw },
+  async listModels() -> string[],
+}
+```
+
+切换步骤：
+
+1. 新建 `lib/ai-video/backend-kling-official.js` 实现上述接口（字段映射成统一结构，状态仍由 `normalizeStatus` 归一化）。
+2. 在 `lib/ai-video/index.js` 的 `backends` 中注册，并调整 `familyBackend`（例如 `{ kling: 'kling-official', generic: 'sanling' }`）。
+3. 在 `config.js` 增加对应环境变量（Key 仍只放服务端）。
+4. 补充该后端的解析单测；业务层、数据库、队列、前端、下载与 FFmpeg 都不需要改。
+
+---
+
+## 9. 安全与合规清单
+
+- [x] 中转站 Key 仅服务端环境变量；前端、仓库、日志、错误响应均不包含；日志对 Bearer/sk-/长 token 脱敏，prompt 只记长度与哈希。
+- [x] 前端只调用同域 `/api/ai-video/*`；`/api/ai-video/*` 是唯一入口，浏览器不直连中转站。
+- [x] 所有接口（除 health）要求现有登录会话；按用户 24 小时额度与并发任务数限流，超额返回 429。
+- [x] 写请求要求 `X-Requested-With: ai-video` + 同源 Origin 校验 + JSON Content-Type，配合 SameSite=Lax Cookie 防 CSRF。
+- [x] 每个成功视频都经 FFmpeg 强制加可见“AI 生成”水印（`drawtext`）和隐式 metadata（`comment`/`description`/`ai_generated=true`/`ai_generated_tool`，`-map_metadata -1` 先清空旧元数据，`use_metadata_tags+faststart` 写入 MP4）；下载文件随文件保留。
+- [x] 不改动现有路由、样式、登录；仅新增 `/api/ai-video/*` 分流、首页入口按钮和组件 Shadow DOM。
+- [x] 上游视频下载做 SSRF 校验（协议、认证信息、端口、DNS 解析结果、逐跳重定向、大小/超时上限）。
+- [x] 提供 Mock 后端与离线测试链路，避免真实烧钱。
+
+---
+
+## 10. 已知 TODO / 适配点
+
+1. `lib/ai-video/backend.js` `buildSubmitBody`：Kling/Sora/Veo 的真实字段名（如 Sora 的 `seconds`/`size`、Kling 的 `mode`/`aspect_ratio`）需真实联调确认；目前发送 `model/prompt/duration/resolution`，Kling 额外发送 `mode: 'std'`（占位，联调后确认）。
+2. `config/ai-video-models.json` 中每个模型的时长/分辨率是保守初始值，需按 `GET /v1/models` 与实际响应调整。
+3. 若中转站返回 HTTP 200 但业务错误码不是 `0/200`，当前统一视为错误；若实际错误码结构不同，在 `TokenSanlingBackend.request` 调整。
+4. 本地存储备份需纳入现有备份策略；多实例部署前请换共享存储与外部队列。
+5. 提交超时视为结果未知、不自动重试，避免重复扣费；如中转站提供幂等键可改为安全重试。

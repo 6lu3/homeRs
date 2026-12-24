@@ -1745,11 +1745,17 @@ route('POST', /^\/api\/chat\/respond$/, async (req, res) => {
   }
 });
 
+// ---------- AI 视频生成模块（独立前缀 /api/ai-video/*，不改动既有路由、静态资源与登录） ----------
+const aiVideo = require('./lib/ai-video').createAiVideoModule({
+  db, dataDir: DATA_DIR, isAuthed, sessionSecret: config.secret, log: console.log,
+});
+
 // ---------- 服务器 ----------
 const PUBLIC_ROUTES = new Set(['/api/me', '/api/login', '/api/logout']);
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    if (url.pathname.startsWith('/api/ai-video/')) return await aiVideo.handle(req, res, url);
     if (url.pathname.startsWith('/api/')) {
       if (!PUBLIC_ROUTES.has(url.pathname) && !isAuthed(req)) throw new HttpError(401, '请先登录');
       for (const r of routes) {
@@ -1773,9 +1779,19 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
+  aiVideo.start();
   const ips = Object.values(os.networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
   console.log(`家庭物资清点表已启动：`);
   console.log(`  本机：   http://localhost:${PORT}`);
   ips.forEach(ip => console.log(`  手机访问：http://${ip}:${PORT}  （需与本机在同一 WiFi）`));
   console.log(`数据目录：${DATA_DIR}`);
 });
+
+// 优雅退出：停止 AI 视频 worker，关闭服务器
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    try { aiVideo.stop(); } catch { /* 忽略 */ }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  });
+}

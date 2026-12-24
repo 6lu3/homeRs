@@ -136,6 +136,19 @@ Windows 上双击 `start.bat`（或在本目录执行 `node server.js`），启�
 
 [配置每日热点](docs/配置步骤.md#87-配置每日热点可选)
 
+### AI 视频生成
+
+从首页的「AI 视频」进入独立页面 `/ai-video.html`，也可以把原生 Web Component 嵌入任意已登录页面（样式通过 Shadow DOM 隔离）。登录后选择模型、时长和分辨率，填写提示词即可提交异步生成任务；页面会显示进度、结果预览、下载和历史任务。
+
+- **中转站与密钥**：后端通过 `https://token.sanlingsk.com` 的 `/v1/video/generations` 创建和查询任务，`GET /v1/models` 探测可用模型。API Key 只存在服务端环境变量 `AI_VIDEO_API_KEY`，前端只调用同域 `/api/ai-video/*`。
+- **模型参数**：按模型区分配置在 `config/ai-video-models.json`（时长、分辨率、prompt 长度等），提交前校验，非法参数返回明确错误；可增删模型。
+- **AI 标识**：每个生成的视频都会由 FFmpeg 自动加上画面可见的「AI 生成」水印和文件 metadata 隐式标识，下载时随文件保留，文案和位置可配置。
+- **额度与安全**：按用户 24 小时额度和并发任务数限流；写请求要求 `X-Requested-With: ai-video` 且同源；下载上游视频做 SSRF 校验；日志脱敏不记录完整 Key 和 prompt；成品通过登录 + 签名 URL 下载。
+- **存储与部署**：成品保存在 `data/ai-video/videos/`；需要系统安装 FFmpeg 与中文字体（`fonts-noto-cjk`）。云服务器执行 `sudo bash deploy/ai-video-install.sh` 安装依赖、环境文件和 systemd drop-in，再编辑 `/etc/home-inventory/ai-video.env` 填入 `AI_VIDEO_API_KEY` 并重启服务。
+- **测试**：离线 Mock 链路覆盖参数校验、状态归一化、重试、完整生成链路、成本账本、鉴权/限流、SSRF 和前端组件；真实联调验收用 `scripts/ai-video-real-acceptance.js`。
+
+[AI 视频生成模块文档](docs/ai-video/README.md)
+
 ### 每周菜单
 
 入口：首页「日常工具」卡片 → 工具页 → 每周菜单。
@@ -323,6 +336,7 @@ AI 默认**沿用「拍小票」那套配置**（地址、key、模型都不用�
 | [README.md](README.md)（本文） | 功能说明书：它能做什么、怎么用 |
 | [docs/配置步骤.md](docs/配置步骤.md) | 从零安装、配置、升级、备份的完整步骤 |
 | [docs/结构框架.md](docs/结构框架.md) | 技术架构、目录职责、数据库、接口、数据流 |
+| [docs/ai-video/README.md](docs/ai-video/README.md) | AI 视频生成模块：集成假设、技术决策、API、嵌入、部署与验收 |
 | [DEPLOY.md](DEPLOY.md) | 部署到 Linux 开发板 / NAS 的详细说明、可调配置、故障排查 |
 | [deploy/CLOUD.md](deploy/CLOUD.md) | 云服务器直接部署（Nginx + HTTPS）指南 |
 | [deploy/FRP.md](deploy/FRP.md) | 内网穿透方案 |

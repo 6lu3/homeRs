@@ -4,3 +4,9 @@ test/shots/
 
 research/
 
+
+# 环境变量与验收产物（不要提交密钥）
+.env
+.env.*
+!.env.example
+ai-video-acceptance.mp4

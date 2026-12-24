@@ -1,0 +1,23 @@
+{
+  "_comment": "模型参数 profile 初始值。所有模型都可在此增删；真实联调后请按 GET /v1/models 和实际响应调整 durations/resolutions。",
+  "defaults": {
+    "family": "generic",
+    "durations": [5, 10],
+    "resolutions": ["720p", "1080p"],
+    "defaultDuration": 5,
+    "defaultResolution": "720p",
+    "maxPromptLength": 2000,
+    "enabled": true
+  },
+  "models": [
+    { "id": "kling-v1", "family": "kling", "label": "Kling v1", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "kling-v1-6", "family": "kling", "label": "Kling v1.6", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "kling-v2-master", "family": "kling", "label": "Kling v2 Master", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "kling-v2-5-turbo", "family": "kling", "label": "Kling v2.5 Turbo", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "kling-v2-6", "family": "kling", "label": "Kling v2.6", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "kling-v3", "family": "kling", "label": "Kling v3", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "sora-2", "family": "sora", "label": "Sora 2", "durations": [4, 8, 12], "resolutions": ["720p", "1080p"], "defaultDuration": 8, "maxPromptLength": 2000 },
+    { "id": "sora-2-pro", "family": "sora", "label": "Sora 2 Pro", "durations": [4, 8, 12], "resolutions": ["720p", "1080p"], "defaultDuration": 8, "maxPromptLength": 2000 },
+    { "id": "veo3.1", "family": "veo", "label": "Veo 3.1", "durations": [5, 8], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 }
+  ]
+}

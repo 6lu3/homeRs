@@ -151,7 +151,7 @@ Windows 上双击 `start.bat`（或在本目录执行 `node server.js`），启�
 - **AI 标识**：视频由 FFmpeg 加上画面可见的「AI 生成」水印和文件 metadata 隐式标识；图片叠加可见水印并写入 PNG `tEXt` / `iTXt` 隐式标识，下载时随文件保留。
 - **额度与安全**：按用户 24 小时额度和并发任务数限流；写请求要求 `X-Requested-With: ai-video` 且同源；上传图片按文件头识别真实格式并限制大小与归属；下载上游文件做 SSRF 校验；日志脱敏不记录完整 Key 和 prompt；成品通过登录 + 签名 URL 下载。
 - **存储与部署**：成品保存在 `data/ai-video/videos/`，参考图保存在 `data/ai-video/uploads/`；需要系统安装 FFmpeg 与中文字体（`fonts-noto-cjk`）。云服务器执行 `sudo bash deploy/ai-video-install.sh` 安装依赖、环境文件和 systemd drop-in，再编辑 `/etc/home-inventory/ai-video.env` 填入 `AI_VIDEO_API_KEY` 并重启服务。
-- **测试**：离线 Mock 链路覆盖参数校验、状态归一化、重试、完整视频/图片生成链路、图片上传与图生视频、PNG 元数据注入、成本账本、鉴权/限流、SSRF 和前端组件；真实联调验收用 `scripts/ai-video-real-acceptance.js`。
+- **测试**：离线 Mock 链路覆盖参数校验、状态归一化、重试、完整视频/图片生成链路、图片上传与图生视频、PNG 元数据注入、成本账本、鉴权/限流、SSRF 和前端组件；真实联调验收用 `scripts/ai-video-real-acceptance.js`，模型可用性探测用 `scripts/ai-video-model-probe.js`。
 
 [AI 视频生成模块文档](docs/ai-video/README.md)
 

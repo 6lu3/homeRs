@@ -141,6 +141,7 @@ lib/ai-video/
 public/ai-video/ai-video-widget.js    # Web Component（Shadow DOM）
 public/ai-video.html                  # 独立页面 /ai-video.html
 scripts/ai-video-real-acceptance.js   # 真实联调验收脚本
+scripts/ai-video-model-probe.js       # 模型可用性探测（逐模型提交最小任务）
 deploy/ai-video-install.sh            # 安装 FFmpeg/字体/环境文件/drop-in
 deploy/ai-video.env.example           # 同 .env.example（说明用）
 deploy/home-inventory-ai-video.conf   # systemd drop-in
@@ -338,6 +339,25 @@ INVENTORY_PASSWORD='你的登录密码' AI_VIDEO_ACCEPT_BASE='http://你的站�
 ```
 
 脚本会：登录 → 检查 `/health` 与模型列表 → 创建 `kling-v1-6` 5 秒 720p 任务 → 轮询到成功 → 下载签名 URL 成品 → 用 `ffprobe` 检查 metadata 中的 `ai_generated`/“AI 生成”标识（若安装）。预期输出“验收通过”。
+
+### 模型可用性探测
+
+中转站的 `/v1/models` 只说明模型存在，不代表上游真的可调用（例如部分 Kling 模型会返回 `FailedOperation.InnerError`）。可用探测脚本对每个配置模型提交一条最小参数的真实任务，直接判断是否可用：
+
+```bash
+cd /opt/home-inventory
+# 只探测图片模型（先看将要发送的请求，不扣费）
+node --no-warnings scripts/ai-video-model-probe.js --kind image --dry-run
+node --no-warnings scripts/ai-video-model-probe.js --kind image
+# 探测视频模型（模型多、耗时较长，可先挑几个或限制并发）
+node --no-warnings scripts/ai-video-model-probe.js --kind video --concurrency 2
+node --no-warnings scripts/ai-video-model-probe.js --models wan3.0-video,kling-v3
+```
+
+- 脚本直接读取 `/etc/home-inventory/ai-video.env`（不经过 shell，也不会打印 Key），直接调用中转站，不经过网站接口，不占站点额度、不写入作品库。
+- 图片模型使用默认尺寸、视频模型自动取该模型支持的最小时长与最低分辨率；图生视频模型会自动附带一张 64×64 测试 PNG。
+- 输出每个模型的“可用 / 不可用（附错误码与上游原文）/ 中转站未列出”，可用 `--out result.json` 保存结果；按结果把不可用模型在 `config/ai-video-models.json` 中删除或设置 `"enabled": false` 即可。
+- 会真实扣费：不需要探测范围时不要直接不加参数运行（脚本也会拒绝执行）。
 
 若中转站真实返回字段与预期不同，修改 `lib/ai-video/backend.js` 的提取候选键或 `buildSubmitBody`，在本文档记录实际字段，并补充对应解析测试。
 

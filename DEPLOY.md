@@ -125,7 +125,9 @@ sudo systemctl enable --now home-inventory
 
 ## 4. 可调配置
 
-全部在 `/etc/systemd/system/home-inventory.service` 的 `Environment=` 行里，改完 `sudo systemctl daemon-reload && sudo systemctl restart home-inventory`（**小票识别的 key 例外，不要写在这里**，见本节末尾「小票识别」）：
+**AI 相关配置（问答、AI 创作/视频图片、小票识别、语音识别、周报整理）推荐登录后在网页「设置 → AI 设置」里统一填写**：所有功能共用一个或多个中转站，密钥只保存在服务器 `data/ai-config.json`（权限 600），保存立即生效，不需要重启。页面里选好中转站的服务优先于环境变量；页面里未配置的服务仍可用下面的环境变量 / `config.json` 配置。迁移服务器时复制 `data/` 即可，也可以用 `node scripts/ai-config.js export --with-secrets` / `import` 导出导入。
+
+其余可调项在 `/etc/systemd/system/home-inventory.service` 的 `Environment=` 行里，改完 `sudo systemctl daemon-reload && sudo systemctl restart home-inventory`（**小票识别的 key 例外，不要写在这里**，见本节末尾「小票识别」）：
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
@@ -259,7 +261,7 @@ sudo chown -R $USER:$USER ~/home-inventory/data
 sudo systemctl start home-inventory
 ```
 
-`data/config.json` 一起复制过去的话，密码也随之迁移。
+`data/config.json` 一起复制过去的话，密码也随之迁移；`data/ai-config.json`（设置 → AI 设置）也会一起迁移，网页导入的问答服务在 `data/chat-providers.json`。
 
 ---
 

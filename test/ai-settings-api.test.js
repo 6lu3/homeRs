@@ -1,0 +1,158 @@
+'use strict';
+// 统一 AI 设置接口：node --test test/ai-settings-api.test.js
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CHAT_|REPORT_|RECEIPT_|ASR_|AI_VIDEO_)/.test(key)));
+
+async function start(t, extraEnv = {}) {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'home-ai-settings-'));
+  const probe = http.createServer();
+  probe.listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  const child = spawn(process.execPath, ['--no-warnings', 'server.js'], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...baseEnv, INVENTORY_DATA: data, INVENTORY_PASSWORD: 'test-ai', PORT: String(port), ...extraEnv },
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  });
+  t.after(async () => {
+    const exit = child.exitCode === null ? once(child, 'exit') : Promise.resolve();
+    child.kill();
+    await exit;
+    fs.rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  let output = '';
+  child.stdout.on('data', c => { output += c; });
+  child.stderr.on('data', c => { output += c; });
+  const base = 'http://127.0.0.1:' + port;
+  for (let tries = 0; ; tries++) {
+    try { if ((await fetch(base + '/api/me')).ok) break; } catch {}
+    if (child.exitCode !== null || tries === 100) throw new Error('服务器未启动\n' + output);
+    await new Promise(r => setTimeout(r, 50));
+  }
+  const login = async () => {
+    const res = await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"password":"test-ai"}' });
+    assert.equal(res.status, 200);
+    return res.headers.get('set-cookie').split(';')[0];
+  };
+  return { base, data, login };
+}
+
+const reqJson = async (base, method, p, cookie, body) => {
+  const headers = { cookie };
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  const res = await fetch(base + p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const ct = res.headers.get('content-type') || '';
+  return { status: res.status, body: ct.includes('json') ? await res.json() : await res.text() };
+};
+
+test('AI 设置接口：登录保护、校验、保存后各服务立即生效且不回传密钥', async t => {
+  const { base, data, login } = await start(t);
+  assert.equal((await fetch(base + '/api/ai-config')).status, 401);
+  const cookie = await login();
+
+  let r = await reqJson(base, 'GET', '/api/ai-config', cookie);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.configured, false);
+  assert.deepEqual(r.body.relays, []);
+  for (const name of ['chat', 'video', 'receipt', 'asr', 'report']) assert.equal(r.body.services[name].mode, 'env');
+
+  r = await reqJson(base, 'PUT', '/api/ai-config', cookie, { relays: [{ id: 'bad', name: '坏', baseUrl: 'ftp://x.example.com' }], services: {} });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /中转站地址/);
+
+  // 初始状态：小票/语音未配置，AI 创作未就绪
+  assert.equal((await reqJson(base, 'GET', '/api/receipt/status', cookie)).body.enabled, false);
+  assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.ready, false);
+
+  const payload = {
+    relays: [{ id: 'main', name: '主站', baseUrl: 'https://relay.example.com/v1', apiKey: 'sk-ui-secret' }],
+    services: {
+      receipt: { mode: 'relay', relayId: 'main', model: 'vision', format: 'openai' },
+      asr: { mode: 'relay', relayId: 'main', model: 'ear', format: 'responses', timeoutSec: 20, maxSeconds: 45 },
+      report: { mode: 'inherit' },
+      chat: { mode: 'relay', relayId: 'main', model: 'gpt-4o' },
+      video: { mode: 'relay', relayId: 'main', dailyLimit: 6 },
+    },
+  };
+  r = await reqJson(base, 'PUT', '/api/ai-config', cookie, payload);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.configured, true);
+  assert.equal(r.body.relays[0].hasKey, true);
+  assert.equal(JSON.stringify(r.body).includes('sk-ui-secret'), false);
+  assert.equal(fs.readFileSync(path.join(data, 'ai-config.json'), 'utf8').includes('sk-ui-secret'), true);
+
+  // 各服务立即生效（不需要重启）
+  assert.equal((await reqJson(base, 'GET', '/api/receipt/status', cookie)).body.enabled, true);
+  const asrStatus = (await reqJson(base, 'GET', '/api/asr/status', cookie)).body;
+  assert.equal(asrStatus.enabled, true);
+  assert.equal(asrStatus.maxSeconds, 45);
+  assert.equal((await reqJson(base, 'GET', '/api/report/status', cookie)).body.enabled, true);
+  const chatStatus = (await reqJson(base, 'GET', '/api/chat/status', cookie)).body;
+  assert.equal(chatStatus.enabled, true);
+  assert.equal(chatStatus.defaultModel, 'default');
+  assert.equal(JSON.stringify(chatStatus).includes('sk-ui-secret'), false);
+  assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.ready, true);
+  assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.enabled, true);
+
+  // 关闭服务后立即失效
+  payload.services.receipt = { mode: 'off' };
+  payload.services.report = { mode: 'env' };
+  payload.services.video = { mode: 'off' };
+  payload.services.chat = { mode: 'off' };
+  payload.services.asr = { mode: 'off' };
+  r = await reqJson(base, 'PUT', '/api/ai-config', cookie, payload);
+  assert.equal(r.status, 200);
+  assert.equal((await reqJson(base, 'GET', '/api/receipt/status', cookie)).body.enabled, false);
+  assert.equal((await reqJson(base, 'GET', '/api/asr/status', cookie)).body.enabled, false);
+  assert.equal((await reqJson(base, 'GET', '/api/report/status', cookie)).body.enabled, false);
+  assert.equal((await reqJson(base, 'GET', '/api/chat/status', cookie)).body.enabled, false);
+  assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.enabled, false);
+  assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.ready, false);
+});
+
+test('一键导入环境变量与旧配置：页面只看到中转站与 hasKey', async t => {
+  const { base, login } = await start(t, {
+    RECEIPT_API_URL: 'https://env.example.com/v1/chat/completions',
+    RECEIPT_API_KEY: 'sk-env-secret',
+    RECEIPT_MODEL: 'env-vision',
+    ASR_API_URL: 'https://env.example.com/v1/responses',
+    ASR_API_KEY: 'sk-env-secret',
+    ASR_MODEL: 'env-ear',
+    AI_VIDEO_BASE_URL: 'https://env.example.com',
+    AI_VIDEO_API_KEY: 'sk-env-secret',
+    AI_VIDEO_ENABLED: '1',
+    AI_VIDEO_DAILY_LIMIT: '4',
+  });
+  const cookie = await login();
+  // 导入前环境变量已经生效
+  assert.equal((await reqJson(base, 'GET', '/api/receipt/status', cookie)).body.enabled, true);
+  assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.ready, true);
+
+  const r = await reqJson(base, 'POST', '/api/ai-config/import-env', cookie, {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(JSON.stringify(r.body).includes('sk-env-secret'), false);
+  assert.equal(r.body.relays.length, 1);
+  assert.equal(r.body.relays[0].baseUrl, 'https://env.example.com');
+  assert.equal(r.body.relays[0].hasKey, true);
+  const relayId = r.body.relays[0].id;
+  for (const name of ['receipt', 'asr', 'video']) {
+    assert.equal(r.body.services[name].mode, 'relay', name);
+    assert.equal(r.body.services[name].relayId, relayId, name);
+  }
+  assert.equal(r.body.services.receipt.model, 'env-vision');
+  assert.equal(r.body.services.asr.model, 'env-ear');
+  assert.equal(r.body.services.report.mode, 'inherit');
+  assert.equal(r.body.services.video.dailyLimit, 4);
+  // 导入后仍可用（仍走同一套环境变量里的上游地址，但已由页面配置接管）
+  assert.equal((await reqJson(base, 'GET', '/api/receipt/status', cookie)).body.enabled, true);
+  assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.ready, true);
+});

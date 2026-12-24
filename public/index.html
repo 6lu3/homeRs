@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="/fitness.css">
 <link rel="stylesheet" href="/daily-hot.css">
 <link rel="stylesheet" href="/ai-video/ai-video-view.css">
+<link rel="stylesheet" href="/ai-settings.css">
 </head>
 <body>
 
@@ -634,6 +635,9 @@
 <section id="view-settings" class="screen subview hidden">
   <header class="topbar"><h2>设置</h2></header>
   <div class="pad">
+    <h3>AI 设置</h3>
+    <div id="ai-settings" class="ai-settings"><p class="muted">正在读取 AI 设置…</p></div>
+
     <h3>数据备份</h3>
     <a class="btn block" href="/api/export.csv" download>导出 CSV（可用 Excel 打开）</a>
     <label class="btn block">导入 CSV<input type="file" id="import-file" accept=".csv,text/csv" hidden></label>
@@ -959,6 +963,7 @@
 <script src="/fitness-view.js"></script>
 <script src="/daily-hot-view.js"></script>
 <script src="/ai-video/ai-video-widget.js"></script>
+<script src="/ai-settings.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

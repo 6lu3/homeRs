@@ -53,6 +53,9 @@ if (fs.existsSync(CONFIG_FILE)) {
   console.log(`首次启动：已生成 ${CONFIG_FILE}，初始密码为 "${initial}"，登录后可在「设置」中修改。`);
 }
 function saveConfig() { fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2)); }
+// 统一 AI 设置（中转站列表与各 AI 服务配置，保存在 data/ai-config.json，见 lib/ai-config.js）
+const { createAiConfig, AiConfigError } = require('./lib/ai-config');
+const aiConfig = createAiConfig({ dataDir: DATA_DIR, log: console.log });
 function sessionToken() {
   return crypto.createHmac('sha256', config.secret).update(config.passwordHash).digest('hex');
 }
@@ -513,13 +516,17 @@ route('POST', /^\/api\/parse$/, async (req, res) => {
 const { resolveConfig: resolveReceiptConfig } = require('./lib/receipt');
 const { createReceiptService } = require('./lib/receipt-service');
 const { ServiceError } = require('./lib/provider-guard'); // 小票和语音服务的错误都是它的子类
+const receiptCfg = () => {
+  const input = aiConfig.serviceInputs('receipt', config.receipt, process.env); // 页面配置优先；未配置的服务仍合并环境变量
+  return resolveReceiptConfig(input.fileCfg, input.env);
+};
 const receipt = createReceiptService({
-  getConfig: () => resolveReceiptConfig(config.receipt, process.env), // 环境变量只在读取时合并，绝不写进 config
+  getConfig: receiptCfg,
   getStock: stockItemsForMatch,
   dataDir: DATA_DIR,
 });
 {
-  const c = resolveReceiptConfig(config.receipt, process.env);
+  const c = receiptCfg();
   if (c.problem) console.log(`小票识别配置有问题：${c.problem}`);
   else if (c.enabled) console.log(`小票识别已启用（模型 ${c.model}）`);
 }
@@ -535,12 +542,16 @@ route('POST', /^\/api\/receipt\/scan$/, async (req, res) => {
 // ---------- 语音录入：WAV 录音 → 语音识别服务 → 文字（见 lib/asr.js、lib/asr-service.js；配置与小票完全独立） ----------
 const { resolveConfig: resolveAsrConfig } = require('./lib/asr');
 const { createAsrService } = require('./lib/asr-service');
+const asrCfg = () => {
+  const input = aiConfig.serviceInputs('asr', config.asr, process.env);
+  return resolveAsrConfig(input.fileCfg, input.env);
+};
 const asr = createAsrService({
-  getConfig: () => resolveAsrConfig(config.asr, process.env), // 环境变量只在读取时合并，绝不写进 config
+  getConfig: asrCfg,
   dataDir: DATA_DIR,
 });
 {
-  const c = resolveAsrConfig(config.asr, process.env);
+  const c = asrCfg();
   if (c.problem) console.log(`语音识别配置有问题：${c.problem}`);
   else if (c.enabled) console.log(`语音识别已启用（模型 ${c.model}）`);
 }
@@ -1562,7 +1573,10 @@ const { createReportStore } = require('./lib/report-store');
 const { createReportService } = require('./lib/report-service');
 const REPORT_DIR = path.join(DATA_DIR, 'report');
 const reportStore = createReportStore(REPORT_DIR);
-const reportCfg = () => reportAi.resolveConfig(config.report, process.env, resolveReceiptConfig(config.receipt, process.env));
+const reportCfg = () => {
+  const input = aiConfig.serviceInputs('report', config.report, process.env);
+  return reportAi.resolveConfig(input.fileCfg, input.env, receiptCfg());
+};
 const reportService = createReportService({ getConfig: reportCfg, dataDir: REPORT_DIR });
 {
   const c = reportCfg();
@@ -1675,8 +1689,12 @@ route('POST', /^\/api\/report\/export$/, async (req, res) => {
 
 // ---------- AI 问答：已授权的模型列表与流式对话 ----------
 const { resolveConfig: resolveChatConfig, createChatService } = require('./lib/chat');
+const chatCfg = () => {
+  const input = aiConfig.serviceInputs('chat', config.chat, process.env);
+  return resolveChatConfig(input.fileCfg, input.env, reportCfg());
+};
 const chat = createChatService({
-  getConfig: () => resolveChatConfig(config.chat, process.env, reportCfg()),
+  getConfig: chatCfg,
   dataDir: DATA_DIR, trustedOrigins: process.env.CHAT_TRUSTED_ORIGINS,
 });
 function requireChatJson(req) {
@@ -1745,9 +1763,34 @@ route('POST', /^\/api\/chat\/respond$/, async (req, res) => {
   }
 });
 
+// ---------- 统一 AI 设置接口：中转站与各 AI 服务共用一套配置 ----------
+route('GET', /^\/api\/ai-config$/, (req, res) => json(res, 200, aiConfig.publicView()));
+route('PUT', /^\/api\/ai-config$/, async (req, res) => {
+  const body = (await readJson(req)) || {};
+  try {
+    const view = aiConfig.save(body);
+    aiVideo.reloadConfig();
+    json(res, 200, view);
+  } catch (e) {
+    if (e instanceof AiConfigError) throw new HttpError(e.status || 400, e.message);
+    throw e;
+  }
+});
+route('POST', /^\/api\/ai-config\/import-env$/, (req, res) => {
+  try {
+    const view = aiConfig.importFromEnv({ legacy: config, env: process.env, sessionSecret: config.secret });
+    aiVideo.reloadConfig();
+    json(res, 200, view);
+  } catch (e) {
+    if (e instanceof AiConfigError) throw new HttpError(e.status || 400, e.message);
+    throw e;
+  }
+});
+
 // ---------- AI 视频生成模块（独立前缀 /api/ai-video/*，不改动既有路由、静态资源与登录） ----------
 const aiVideo = require('./lib/ai-video').createAiVideoModule({
   db, dataDir: DATA_DIR, isAuthed, sessionSecret: config.secret, log: console.log,
+  getEnv: () => aiConfig.videoEnv(process.env),
 });
 
 // ---------- 服务器 ----------

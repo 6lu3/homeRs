@@ -1,0 +1,22 @@
+.ai-settings { display: flex; flex-direction: column; gap: 12px; margin-bottom: 8px; }
+.ai-settings h4 { margin: 2px 0 4px; font-size: 15px; color: var(--text); }
+.ai-intro { margin: 0; }
+.ai-block { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
+.ai-relays { display: flex; flex-direction: column; gap: 10px; }
+.ai-relay, .ai-service { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-btn); background: var(--field-bg); }
+.ai-relay-head, .ai-service-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-service-head strong { font-size: 15px; }
+.ai-relay label, .ai-service label { margin-bottom: 0; }
+.ai-service .row { gap: 8px; }
+.ai-hint { margin: 0; font-size: 13px; }
+.ai-status { margin: 0; font-size: 13px; color: var(--muted); }
+.ai-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.ai-check input { width: auto; margin: 0; }
+.ai-extra summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.ai-extra textarea { margin-top: 6px; }
+.ai-actions { display: flex; flex-direction: column; gap: 6px; }
+.ai-msg { margin: 4px 0 0; min-height: 1.2em; }
+.ai-msg.err { color: var(--danger); }
+@media (max-width: 420px) {
+  .ai-service .row { grid-template-columns: 1fr; }
+}

@@ -13,6 +13,11 @@
     onExpired: showLogin,
     confirmDelete: title => askConfirm(`删除对话「${title}」？`, { okText: '删除', danger: true }),
   });
+  const aiSettings = window.AiSettings.create($('#ai-settings'), {
+    api,
+    toast,
+    onSaved: () => { loadReceiptStatus(); loadAsrStatus(); loadReportStatus(); },
+  });
   let haSession;
 
   function stopHa() {
@@ -636,7 +641,7 @@
     if (asr.target !== ({ items: 'quick', work: 'work', chat: 'chat' })[view]) asrAbort();
     if (view === 'locations') { $('#view-locations').classList.remove('hidden'); renderLocations(); }
     if (view === 'plans') { $('#view-plans').classList.remove('hidden'); enterPlans(); }
-    if (view === 'settings') { $('#view-settings').classList.remove('hidden'); loadReportStatus(); }
+    if (view === 'settings') { $('#view-settings').classList.remove('hidden'); loadReportStatus(); aiSettings.load(); }
     if (view === 'home') {
       $('#view-home').classList.remove('hidden');
       if (leavingHa) $('[data-go="ha"]')?.focus();

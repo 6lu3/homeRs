@@ -157,3 +157,15 @@ test('render 筛选后最多展示 10 条、按平台展示前 10 条并显示�
   assert.equal(evil.includes('<img'), false);
   assert.equal(evil.includes('&lt;img src=x onerror=1&gt;'), true);
 });
+
+test('三张榜标签栏按三列布局', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'daily-hot.css'), 'utf8');
+  const tabs = html.match(/class="dh-tab"/g) || [];
+  const cols = css.match(/\.dh-tabs\s*\{[^}]*grid-template-columns:\s*repeat\((\d+),/);
+  assert.equal(tabs.length, 3);
+  assert.ok(cols, 'dh-tabs 需要定义列数');
+  assert.equal(Number(cols[1]), tabs.length);
+});

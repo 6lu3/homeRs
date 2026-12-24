@@ -33,6 +33,13 @@ test('parsePlatform 映射字段、热度文案并过滤无效条目', () => {
   assert.equal(weibo[9].title, '微博10');
   assert.equal(weibo.some(i => i.title === '' || i.title === '无链接' || i.title === 'http' || i.title === 'js'), false);
 
+  const skipped = parsePlatform('weibo', { code: 200, data: [
+    { title: '', link: 'https://example.com/empty' },
+    { title: '第一条有效', link: 'https://example.com/ok' },
+  ] });
+  assert.equal(skipped[0].rank, 1);
+  assert.equal(skipped[0].title, '第一条有效');
+
   const zhihu = parsePlatform('zhihu', { code: 200, data: [{ title: '知乎题', detail: '摘要', hot_value_desc: '1882 万热度', link: 'https://www.zhihu.com/question/1' }] });
   assert.equal(zhihu[0].hot, '1882 万热度');
   assert.equal(zhihu[0].sources[0], 'zhihu');
@@ -113,4 +120,6 @@ test('toDomesticSnapshot 全部来源失败时抛错', () => {
   const all = Object.fromEntries(PLATFORMS.map(p => [p.id, { ok: false }]));
   assert.throws(() => toDomesticSnapshot(all, { now }), /所有来源均不可用/);
   assert.throws(() => toDomesticSnapshot({}, { now }), /所有来源均不可用/);
+  assert.throws(() => toDomesticSnapshot(null, { now }), /格式不正确/);
+  assert.throws(() => toDomesticSnapshot([], { now }), /格式不正确/);
 });

@@ -31,6 +31,7 @@ async function run({ env = process.env, fetchImpl, sleep, log = console.log, now
     now,
   });
   const r = await collector.collect();
+  for (const f of r.failures || []) log(`[daily-hot] domestic ${f.id} 不可用：${f.error}`);
   if (r.ok) log(`[daily-hot] domestic 成功（${r.status}，${r.count} 条）`);
   else log(`[daily-hot] domestic 失败：${r.error}`);
   return r;

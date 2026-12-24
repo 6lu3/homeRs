@@ -40,7 +40,7 @@ test('collect 串行请求六个平台并写入快照', async t => {
     sleep: async ms => { sleeps.push(ms); }, now,
   });
   const r = await collector.collect();
-  assert.deepEqual(r, { board: 'domestic', ok: true, status: 'ok', count: 6 });
+  assert.deepEqual(r, { board: 'domestic', ok: true, status: 'ok', count: 6, failures: [] });
   assert.deepEqual(calls, PLATFORMS.map(p => 'https://60s.viki.moe' + p.path));
   assert.deepEqual(sleeps, [5000, 5000, 5000, 5000, 5000]);
   const snap = store.read('domestic');
@@ -59,6 +59,7 @@ test('单个平台失败不影响其他平台', async t => {
   const r = await collector.collect();
   assert.equal(r.ok, true);
   assert.equal(r.status, 'partial');
+  assert.deepEqual(r.failures, [{ id: 'zhihu', error: '网络错误' }]);
   const snap = store.read('domestic');
   assert.deepEqual(snap.unavailableSources, ['zhihu']);
   assert.equal(snap.items.length, 5);
@@ -143,5 +144,51 @@ test('run 写入快照并打印成功/失败日志', async t => {
     fetchImpl: async () => { throw new Error('超时'); }, sleep: async () => {}, log: s => failLogs.push(s), now,
   });
   assert.equal(fail.ok, false);
-  assert.match(failLogs[0], /^\[daily-hot\] domestic 失败：/);
+  assert.equal(failLogs.length, 7);
+  assert.equal(failLogs[0], '[daily-hot] domestic weibo 不可用：超时');
+  assert.match(failLogs[6], /^\[daily-hot\] domestic 失败：/);
+
+  const partialLogs = [];
+  await script.run({
+    env: { INVENTORY_DATA: dataDir, DAILY_HOT_60S_DELAY_MS: '0' },
+    fetchImpl: async url => {
+      if (url.endsWith('/v2/zhihu')) throw new Error('HTTP 429');
+      return jsonRes(payloadFor(url));
+    },
+    sleep: async () => {}, log: s => partialLogs.push(s), now,
+  });
+  assert.deepEqual(partialLogs, [
+    '[daily-hot] domestic zhihu 不可用：HTTP 429',
+    '[daily-hot] domestic 成功（partial，5 条）',
+  ]);
+});
+
+test('响应过大或非 2xx 时取消响应体并记平台失败', async t => {
+  const store = tmpStore(t);
+  let cancelledNonOk = false;
+  const encoder = new TextEncoder();
+  const fetchImpl = async url => {
+    if (url.endsWith('/v2/weibo')) {
+      return {
+        ok: true, status: 200,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(JSON.stringify(payloadFor(url))));
+            controller.close();
+          },
+        }),
+      };
+    }
+    if (url.endsWith('/v2/zhihu')) {
+      return { ok: false, status: 429, body: { cancel() { cancelledNonOk = true; return Promise.resolve(); } } };
+    }
+    return jsonRes(payloadFor(url));
+  };
+  const collector = createDomesticCollector({ store, fetchImpl, sleep: async () => {}, now, maxBytes: 20 });
+  const r = await collector.collect();
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 'partial');
+  assert.deepEqual(r.failures.map(f => f.id), ['weibo', 'zhihu']);
+  assert.match(r.failures[0].error, /过大/);
+  assert.equal(cancelledNonOk, true);
 });

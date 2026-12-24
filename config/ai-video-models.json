@@ -1,5 +1,5 @@
 {
-  "_comment": "模型参数 profile 初始值。所有模型都可在此增删；真实联调后请按 GET /v1/models 和实际响应调整 durations/resolutions。",
+  "_comment": "视频模型白名单与参数 profile。前端只展示这里 enabled 且 GET /v1/models 实际返回的模型；中转站的其他模型（文字/图片等）不会出现。i2v 类需要上传首帧图片，当前表单不支持，故意不列入。真实联调后请按实际响应调整 durations/resolutions。",
   "defaults": {
     "family": "generic",
     "durations": [5, 10],
@@ -13,9 +13,34 @@
     { "id": "kling-v1", "family": "kling", "label": "Kling v1", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
     { "id": "kling-v1-6", "family": "kling", "label": "Kling v1.6", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
     { "id": "kling-v2-master", "family": "kling", "label": "Kling v2 Master", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "kling-v2-1-master", "family": "kling", "label": "Kling v2.1 Master", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "kling-v2.1m", "family": "kling", "label": "Kling v2.1m", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
     { "id": "kling-v2-5-turbo", "family": "kling", "label": "Kling v2.5 Turbo", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
     { "id": "kling-v2-6", "family": "kling", "label": "Kling v2.6", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
     { "id": "kling-v3", "family": "kling", "label": "Kling v3", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+    { "id": "kling-video-v4", "family": "kling", "label": "Kling Video v4", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2500 },
+
+    { "id": "wan3.0-video", "family": "wan", "label": "万相 3.0 视频", "durations": [5, 10], "resolutions": ["480p", "720p", "1080p"], "defaultResolution": "720p", "maxPromptLength": 2000 },
+    { "id": "wan3_480", "family": "wan", "label": "万相 3.0 480P", "durations": [5, 10], "resolutions": ["480p"], "defaultResolution": "480p", "maxPromptLength": 2000 },
+    { "id": "wan3_720", "family": "wan", "label": "万相 3.0 720P", "durations": [5, 10], "resolutions": ["720p"], "defaultResolution": "720p", "maxPromptLength": 2000 },
+    { "id": "wan3_1080", "family": "wan", "label": "万相 3.0 1080P", "durations": [5, 10], "resolutions": ["1080p"], "defaultResolution": "1080p", "maxPromptLength": 2000 },
+
+    { "id": "Doubao-Seedance-2.0", "family": "seedance", "label": "Seedance 2.0", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+    { "id": "Doubao-Seedance-2.0-fast", "family": "seedance", "label": "Seedance 2.0 Fast", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+    { "id": "Doubao-Seedance-2.0-mini", "family": "seedance", "label": "Seedance 2.0 Mini", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+    { "id": "Doubao-Seedance-2.5", "family": "seedance", "label": "Seedance 2.5", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+    { "id": "Doubao-Seedance-2.5-flash", "family": "seedance", "label": "Seedance 2.5 Flash", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+
+    { "id": "viduq2", "family": "vidu", "label": "Vidu Q2", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+    { "id": "viduq3-pro", "family": "vidu", "label": "Vidu Q3 Pro", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+    { "id": "viduq3-turbo", "family": "vidu", "label": "Vidu Q3 Turbo", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+
+    { "id": "t2v", "family": "t2v", "label": "通用文生视频", "durations": [5, 10], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 },
+    { "id": "t2v_480", "family": "t2v", "label": "通用文生视频 480P", "durations": [5, 10], "resolutions": ["480p"], "defaultResolution": "480p", "maxPromptLength": 2000 },
+    { "id": "t2v_720", "family": "t2v", "label": "通用文生视频 720P", "durations": [5, 10], "resolutions": ["720p"], "defaultResolution": "720p", "maxPromptLength": 2000 },
+    { "id": "t2v_1080", "family": "t2v", "label": "通用文生视频 1080P", "durations": [5, 10], "resolutions": ["1080p"], "defaultResolution": "1080p", "maxPromptLength": 2000 },
+    { "id": "t2v_4k", "family": "t2v", "label": "通用文生视频 4K", "durations": [5, 10], "resolutions": ["4k"], "defaultResolution": "4k", "maxPromptLength": 2000 },
+
     { "id": "sora-2", "family": "sora", "label": "Sora 2", "durations": [4, 8, 12], "resolutions": ["720p", "1080p"], "defaultDuration": 8, "maxPromptLength": 2000 },
     { "id": "sora-2-pro", "family": "sora", "label": "Sora 2 Pro", "durations": [4, 8, 12], "resolutions": ["720p", "1080p"], "defaultDuration": 8, "maxPromptLength": 2000 },
     { "id": "veo3.1", "family": "veo", "label": "Veo 3.1", "durations": [5, 8], "resolutions": ["720p", "1080p"], "maxPromptLength": 2000 }

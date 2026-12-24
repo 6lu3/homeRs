@@ -84,7 +84,7 @@
    - 合成/存储失败不自动重试（FFmpeg 配置问题重试无意义），失败原因写入任务。
 
 10. **按模型参数 profile**
-    - `config/ai-video-models.json` 维护每个模型的 `durations/resolutions/defaultDuration/defaultResolution/maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。
+    - `config/ai-video-models.json` 维护每个模型的 `durations/resolutions/defaultDuration/defaultResolution/maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。当前按中转站实际返回配置了 Kling、万相（`wan3.0-video`/`wan3_480`/`wan3_720`/`wan3_1080`）、Doubao Seedance、Vidu、通用 `t2v` 以及 Sora/Veo 候选；需要首帧图片的 `i2v*` 因当前表单不支持图片上传而未列入。
     - 提交前按 profile 校验，非法参数返回 400 与明确中文提示。
     - 启动后调用 `GET /v1/models` 探测实际模型：只暴露 **配置文件里声明且启用、并且中转站实际返回** 的视频模型（不会把中转站的文字/图片等其他模型带进列表）；配置里 `enabled:false` 可禁用；探测失败回退配置文件里启用的模型。缓存 5 分钟。需要新增视频模型时在 `config/ai-video-models.json` 中增加一项。
     - **TODO/适配点**：`lib/ai-video/backend.js` 的 `buildSubmitBody` 中 Kling/Sora/Veo 字段名（如 Sora 可能用 `seconds`/`size`）标注了 TODO；真实联调后按中转站实际响应修改，不改业务层。

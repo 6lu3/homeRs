@@ -4,6 +4,7 @@
   'use strict';
   const SOURCE_LABELS = {
     reddit: 'Reddit', hackernews: 'Hacker News', digg: 'Digg', x: 'X',
+    weibo: '微博', zhihu: '知乎', douyin: '抖音', toutiao: '今日头条', rednote: '小红书', baidu: '百度',
     youtube: 'YouTube', arxiv: 'arXiv', techmeme: 'Techmeme',
     polymarket: 'Polymarket', grounding: '网页', bluesky: 'Bluesky',
   };
@@ -70,7 +71,8 @@
     const items = Array.isArray(v.items) ? v.items : [];
     const opts = sourceOptions(items);
     const active = selectedSource && opts.some(o => o.id === selectedSource) ? selectedSource : '';
-    const shown = filterItems(items, active);
+    // 国内榜快照按平台交错存了多平台条目：全部只看前 10，选定平台看该平台前 10。
+    const shown = filterItems(items, active).slice(0, 10);
     let html = `<p class="dh-status" role="status">${esc(statusText(v))}</p>`;
     const showList = v.state === 'ok' || v.state === 'partial' || v.state === 'empty';
     if (showList && items.length) {
@@ -89,10 +91,12 @@
             : `<span class="dh-title">${title}</span>`;
           const src = (Array.isArray(it && it.sources) ? it.sources : [])
             .map(s => `<span class="dh-src">${esc(labelFor(s))}</span>`).join('');
+          const hotText = it && typeof it.hot === 'string' && it.hot.trim()
+            ? `<span class="dh-hot">${esc(it.hot.trim())}</span>` : '';
           const link = url
             ? `<a class="dh-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>`
             : '';
-          return `<li class="dh-item"><span class="dh-rank">${i + 1}</span><div class="dh-body">${titleHtml}<p class="dh-why">${esc(it && it.why)}</p><p class="dh-meta">${src}${link}</p></div></li>`;
+          return `<li class="dh-item"><span class="dh-rank">${i + 1}</span><div class="dh-body">${titleHtml}<p class="dh-why">${esc(it && it.why)}</p><p class="dh-meta">${src}${hotText}${link}</p></div></li>`;
         }).join('') + '</ol>';
       }
     }

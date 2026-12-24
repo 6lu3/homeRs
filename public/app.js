@@ -578,7 +578,7 @@
   });
 
   // ---------- 每日热点 ----------
-  const dailyHotState = { boards: null, board: 'general', sources: { general: '', ai: '' }, error: false };
+  const dailyHotState = { boards: null, board: 'domestic', sources: { domestic: '', general: '', ai: '' }, error: false };
   let dailyHotSeq = 0;
   function renderDailyHot() {
     const board = dailyHotState.board;
@@ -2423,7 +2423,7 @@
       <div class="home-shortcuts">
         <button type="button" class="home-tools" data-go="ha"><span class="tool-ico">${ICO('smart-home')}</span><span class="tool-txt"><b>智能家居</b><span>查看与控制家中设备</span></span>${ICO('chevron-right')}</button>
         <button type="button" class="home-tools" data-go="chat"><span class="tool-ico">${ICO('chat')}</span><span class="tool-txt"><b>AI 问答</b><span>打字或语音提问</span></span>${ICO('chevron-right')}</button>
-        <button type="button" class="home-tools" data-go="daily-hot"><span class="tool-ico">${ICO('trending')}</span><span class="tool-txt"><b>每日热点</b><span>综合热点与 AI 科技榜</span></span>${ICO('chevron-right')}</button>
+        <button type="button" class="home-tools" data-go="daily-hot"><span class="tool-ico">${ICO('trending')}</span><span class="tool-txt"><b>每日热点</b><span>国内热点、综合热点与 AI 科技榜</span></span>${ICO('chevron-right')}</button>
         <button type="button" class="home-tools" data-go="tools"><span class="tool-ico">${ICO('wrench')}</span><span class="tool-txt"><b>日常工具</b><span>菜单、饮食与锻炼、学习与工作</span></span>${ICO('chevron-right')}</button>
       </div>
       ${d.expiring.length ? `<section class="home-block home-expiring"><h3>${ICO('clock')}快到期 / 已过期</h3><div class="home-list">${expiring}</div></section>` : ''}

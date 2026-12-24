@@ -118,3 +118,42 @@ test('render 转义动态文字且只接受 https 链接', () => {
   assert.equal(html.includes('javascript:'), false);
   assert.equal(html.includes('查看原文'), false);
 });
+
+test('SOURCE_LABELS 包含国内平台中文名', () => {
+  assert.equal(labelFor('weibo'), '微博');
+  assert.equal(labelFor('zhihu'), '知乎');
+  assert.equal(labelFor('douyin'), '抖音');
+  assert.equal(labelFor('toutiao'), '今日头条');
+  assert.equal(labelFor('rednote'), '小红书');
+  assert.equal(labelFor('baidu'), '百度');
+});
+
+test('render 筛选后最多展示 10 条、按平台展示前 10 条并显示热度', () => {
+  assert.equal(render({ view: okView(), selectedSource: '' }).includes('dh-hot'), false);
+
+  const merged = [];
+  for (let i = 1; i <= 12; i++) {
+    for (const p of ['weibo', 'zhihu']) {
+      merged.push({ rank: i, title: `${p}${i}`, why: '', sources: [p], url: `https://example.com/${p}/${i}`, hot: `热度 ${i} 万` });
+    }
+  }
+  const html = render({ view: okView({ items: merged }), selectedSource: '' });
+  assert.equal(html.includes('zhihu5'), true);
+  assert.equal(html.includes('weibo6'), false);
+  assert.equal((html.match(/class="dh-rank"/g) || []).length, 10);
+  assert.match(html, /<span class="dh-hot">热度 1 万<\/span>/);
+
+  const weiboOnly = render({ view: okView({ items: merged }), selectedSource: 'weibo' });
+  assert.equal(weiboOnly.includes('weibo10'), true);
+  assert.equal(weiboOnly.includes('weibo11'), false);
+  assert.equal(weiboOnly.includes('zhihu1'), false);
+  assert.equal((weiboOnly.match(/class="dh-rank"/g) || []).length, 10);
+  assert.match(weiboOnly, /data-source="weibo" aria-pressed="true"/);
+
+  const evil = render({
+    view: okView({ items: [{ rank: 1, title: '题', why: '', sources: ['weibo'], url: 'https://example.com/a', hot: '<img src=x onerror=1>' }] }),
+    selectedSource: '',
+  });
+  assert.equal(evil.includes('<img'), false);
+  assert.equal(evil.includes('&lt;img src=x onerror=1&gt;'), true);
+});

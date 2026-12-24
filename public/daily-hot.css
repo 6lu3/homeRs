@@ -21,6 +21,7 @@ a.dh-title:hover { text-decoration: underline; }
 .dh-why { margin: 6px 0 8px; color: var(--muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .dh-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 12px; }
 .dh-src { padding: 2px 8px; border-radius: var(--radius-badge); background: var(--field-bg); color: var(--muted); }
+.dh-hot { padding: 2px 8px; border-radius: var(--radius-badge); background: var(--primary-soft); color: var(--primary-dark); }
 .dh-link { margin-left: auto; color: var(--primary); text-decoration: none; white-space: nowrap; }
 .dh-link:hover { text-decoration: underline; }
 .dh-empty { margin-top: 24px; text-align: center; }

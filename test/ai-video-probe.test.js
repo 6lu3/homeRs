@@ -57,6 +57,11 @@ test('探测脚本：选择最小参数与参考图', () => {
   const withImgPng = Buffer.from(withImg.imageDataUrl.split(',')[1], 'base64');
   assert.equal(withImgPng.readUInt32BE(16), 512);
   assert.equal(withImgPng.readUInt32BE(20), 512);
+  const urlImg = probe.pickProbeParams({
+    id: 'viduq2', kind: 'video', family: 'vidu', requiresImage: false, supportsImage: true,
+    durations: [4, 5], defaultDuration: 4, resolutions: ['720p'], defaultResolution: '720p',
+  }, { imageUrl: 'https://example.com/ref.png' });
+  assert.equal(urlImg.imageDataUrl, 'https://example.com/ref.png');
   const noImg = probe.pickProbeParams({
     id: 'kling-v3', kind: 'video', family: 'kling', requiresImage: false, supportsImage: true,
     durations: [5, 10], defaultDuration: 5, resolutions: ['720p'], defaultResolution: '720p',
@@ -91,6 +96,7 @@ test('探测脚本：不泄露密钥且必须显式选择范围', () => {
   assert.ok(src.includes('--models'));
   assert.ok(src.includes('--dry-run'));
   assert.ok(src.includes('--with-image'));
+  assert.ok(src.includes('--image-url'));
 });
 
 test('探测脚本：判定图片与视频任务的可用性', async () => {

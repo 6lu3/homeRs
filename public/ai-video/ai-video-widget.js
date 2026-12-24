@@ -1,6 +1,6 @@
 /* AI 创作组件：文生视频 / 图生视频 / 图片生成，原生 Web Component + Shadow DOM，样式完全隔离。
    用法：<script src="/ai-video/ai-video-widget.js"></script> <ai-video-studio></ai-video-studio>
-   属性：api-base（默认 /api/ai-video）、history-limit（默认 20）、default-model */
+   属性：api-base（默认 /api/ai-video）、history-limit（默认 50）、default-model */
 (function (global) {
   'use strict';
 
@@ -126,10 +126,53 @@
     return task.kind === 'image' || IMAGE_EXTS.indexOf(String(task.ext || '').toLowerCase()) !== -1;
   }
 
+  function taskKind(task) {
+    return isImageTask(task) ? 'image' : 'video';
+  }
+
+  function taskStatusGroup(task) {
+    if (task && task.status === 'succeeded') return 'succeeded';
+    if (task && task.status === 'failed') return 'failed';
+    return 'active';
+  }
+
+  // 作品库筛选：kind=all|video|image，status=all|succeeded|failed|active；排序为 进行中 → 已完成 → 失败。
+  function filterHistory(tasks, filters) {
+    var f = filters || {};
+    var kind = f.kind === 'video' || f.kind === 'image' ? f.kind : 'all';
+    var status = ['succeeded', 'failed', 'active'].indexOf(f.status) !== -1 ? f.status : 'all';
+    var order = { active: 0, succeeded: 1, failed: 2 };
+    return (tasks || [])
+      .filter(function (t) {
+        if (!t) return false;
+        if (kind !== 'all' && taskKind(t) !== kind) return false;
+        if (status !== 'all' && taskStatusGroup(t) !== status) return false;
+        return true;
+      })
+      .map(function (t, i) { return { t: t, i: i }; })
+      .sort(function (a, b) {
+        var d = order[taskStatusGroup(a.t)] - order[taskStatusGroup(b.t)];
+        return d !== 0 ? d : a.i - b.i;
+      })
+      .map(function (x) { return x.t; });
+  }
+
+  function historyCounts(tasks) {
+    var c = { all: 0, video: 0, image: 0, succeeded: 0, failed: 0, active: 0 };
+    (tasks || []).forEach(function (t) {
+      if (!t) return;
+      c.all++;
+      c[taskKind(t)]++;
+      c[taskStatusGroup(t)]++;
+    });
+    return c;
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       STATUS_LABELS, statusLabel, modeForProfile, groupModelsByMode, buildTaskPayload,
       validateUploadFile, retrySuggestion, canRetry, formatTime, formatBytes, isImageTask, escapeHtml,
+      filterHistory, historyCounts,
     };
   }
   if (typeof global.HTMLElement === 'undefined' || typeof global.customElements === 'undefined') return;
@@ -324,25 +367,77 @@
       background-size: 200% 100%; animation: shimmer 1.4s infinite linear;
     }
     @keyframes shimmer { to { background-position: -200% 0; } }
-    .history { display: grid; gap: 8px; }
-    .history-item {
-      display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; cursor: pointer;
-      background: var(--aiv-field); color: inherit; border: 1px solid transparent; border-radius: 12px;
-      padding: 10px 11px; transition: border-color .15s, background .15s;
+    .library-card { margin-top: 16px; }
+    .lib-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .lib-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+    .lib-title h3 { margin: 0; font-size: 16px; font-weight: 700; }
+    .lib-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn.sm, button.sm { padding: 7px 12px; font-size: 12.5px; border-radius: 10px; }
+    button.danger { background: #fff; color: #b91c1c; border: 1px solid #fecaca; }
+    button.danger:hover:not(:disabled) { background: #fef2f2; border-color: #fca5a5; }
+    button.danger.solid { background: #dc2626; color: #fff; border-color: #dc2626; }
+    button.danger.solid:hover:not(:disabled) { background: #b91c1c; }
+    button.ghost:disabled, button.danger:disabled { opacity: .45; cursor: not-allowed; }
+    .confirm-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; margin-bottom: 12px; border-radius: 12px;
+      background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-size: 13px;
     }
-    .history-item:hover { border-color: #cbd5e1; }
-    .history-item[aria-current="true"] { border-color: var(--aiv-accent); background: var(--aiv-accent-soft); }
-    .h-type {
-      width: 32px; height: 32px; border-radius: 9px; flex: none; display: grid; place-items: center;
-      font-size: 12px; font-weight: 700; background: #e0e7ff; color: #4338ca;
+    .confirm-actions { display: flex; gap: 8px; }
+    .notice.ok { color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; margin-bottom: 12px; }
+    .lib-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+    .seg {
+      display: inline-flex; gap: 3px; padding: 3px; border-radius: 12px;
+      background: var(--aiv-field); border: 1px solid var(--aiv-border);
     }
-    .h-type.image { background: #dcfce7; color: #15803d; }
-    .h-body { min-width: 0; flex: 1; display: grid; gap: 2px; }
-    .h-prompt { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .h-meta { font-size: 11.5px; color: var(--aiv-muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .h-status { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #fffbeb; color: #b45309; white-space: nowrap; }
-    .h-status.succeeded { background: #ecfdf5; color: #047857; }
-    .h-status.failed { background: #fef2f2; color: #b91c1c; }
+    .seg-btn {
+      border: 0; background: transparent; color: var(--aiv-muted); font-weight: 600; font-size: 13px;
+      padding: 6px 12px; border-radius: 9px; cursor: pointer; white-space: nowrap; transition: background .15s, color .15s;
+    }
+    .seg-btn:hover { color: var(--text, #1e293b); }
+    .seg-btn[aria-pressed="true"] {
+      background: var(--aiv-bg); color: var(--aiv-accent-dark);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, .12), 0 0 0 1px rgba(37, 99, 235, .08);
+    }
+    .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+    .lib-item {
+      display: flex; flex-direction: column; width: 100%; padding: 0; overflow: hidden; text-align: left;
+      background: var(--aiv-bg); color: inherit; border: 1px solid var(--aiv-border); border-radius: 14px;
+      cursor: pointer; transition: border-color .15s, box-shadow .15s, opacity .15s, transform .15s;
+    }
+    .lib-item:hover { border-color: #cbd5e1; box-shadow: 0 8px 20px -14px rgba(15, 23, 42, .35); transform: translateY(-1px); }
+    .lib-item[aria-current="true"] { border-color: var(--aiv-accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, .16); }
+    .lib-item.is-failed { opacity: .72; border-color: #fee2e2; }
+    .lib-item.is-failed:hover, .lib-item.is-failed[aria-current="true"] { opacity: 1; }
+    .lib-thumb {
+      position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 10;
+      background: #0f172a; overflow: hidden; color: #e2e8f0;
+    }
+    .lib-thumb.image { background: repeating-conic-gradient(#f1f5f9 0% 25%, #e2e8f0 0% 50%) 50% / 18px 18px; }
+    .lib-thumb img, .lib-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .lib-thumb.image img { object-fit: contain; }
+    .lib-placeholder { display: grid; place-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #94a3b8; }
+    .lib-placeholder .glyph { font-size: 24px; line-height: 1; }
+    .lib-placeholder.failed { color: #fca5a5; }
+    .lib-play {
+      position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; border-radius: 50%;
+      display: grid; place-items: center; font-size: 11px; background: rgba(15, 23, 42, .68); color: #fff;
+      padding-left: 2px; pointer-events: none;
+    }
+    .lib-spinner {
+      width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid rgba(148, 163, 184, .35);
+      border-top-color: #60a5fa; animation: spin .8s linear infinite; display: inline-block;
+    }
+    .lib-info { display: grid; gap: 6px; padding: 10px 11px 11px; min-width: 0; }
+    .lib-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .lib-time { margin-left: auto; font-size: 11px; color: var(--aiv-muted); white-space: nowrap; }
+    .lib-prompt {
+      font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--text, #1e293b);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word;
+    }
+    .lib-meta { font-size: 11.5px; color: var(--aiv-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lib-empty { grid-column: 1 / -1; display: grid; justify-items: center; gap: 6px; text-align: center; padding: 34px 12px; color: var(--aiv-muted); font-size: 13.5px; }
+    .lib-empty .glyph { font-size: 26px; opacity: .55; }
     .empty { color: var(--aiv-muted); font-size: 13.5px; padding: 10px 2px; }
   `;
 
@@ -427,19 +522,46 @@
           </div>
           <div id="form-error" class="notice err" hidden></div>
         </section>
-        <div class="side">
-          <section id="current" class="card result" aria-live="polite">
-            <div id="current-body"></div>
-          </section>
-          <section class="card history-card" aria-label="历史任务">
-            <div class="card-head">
-              <h3>历史任务</h3>
-              <button id="refresh-history" class="link-btn" type="button">刷新</button>
-            </div>
-            <div id="history" class="history"><div class="empty">正在加载…</div></div>
-          </section>
-        </div>
+        <section id="current" class="card result" aria-live="polite">
+          <div id="current-body"></div>
+        </section>
       </div>
+      <section class="card library-card" aria-label="作品库">
+        <div class="lib-head">
+          <div class="lib-title">
+            <h3>作品库</h3>
+            <span id="library-summary" class="hint"></span>
+          </div>
+          <div class="lib-actions">
+            <button id="refresh-history" class="btn ghost sm" type="button">刷新</button>
+            <button id="clear-failed" class="btn ghost sm danger" type="button">清空失败</button>
+            <button id="clear-scope" class="btn ghost sm danger" type="button" hidden>清空当前筛选</button>
+          </div>
+        </div>
+        <div id="confirm-bar" class="confirm-bar" role="alertdialog" aria-labelledby="confirm-text" hidden>
+          <span id="confirm-text"></span>
+          <span class="confirm-actions">
+            <button id="confirm-clear" class="btn danger solid sm" type="button">确认清空</button>
+            <button id="confirm-cancel" class="btn ghost sm" type="button">取消</button>
+          </span>
+        </div>
+        <div id="library-msg" class="notice ok" hidden></div>
+        <div class="lib-toolbar">
+          <div class="seg" id="library-kind" role="tablist" aria-label="作品类型">
+            <button type="button" class="seg-btn" role="tab" data-kind="all" data-label="全部" aria-pressed="true">全部</button>
+            <button type="button" class="seg-btn" role="tab" data-kind="video" data-label="视频库" aria-pressed="false">视频库</button>
+            <button type="button" class="seg-btn" role="tab" data-kind="image" data-label="图片库" aria-pressed="false">图片库</button>
+          </div>
+          <div class="chips" id="library-status" role="group" aria-label="任务状态">
+            <button type="button" class="chip" data-status="all" data-label="全部" aria-pressed="true">全部</button>
+            <button type="button" class="chip" data-status="succeeded" data-label="已完成" aria-pressed="false">已完成</button>
+            <button type="button" class="chip" data-status="active" data-label="进行中" aria-pressed="false">进行中</button>
+            <button type="button" class="chip" data-status="failed" data-label="失败" aria-pressed="false">失败</button>
+          </div>
+        </div>
+        <div id="history" class="lib-grid"><div class="empty">正在加载…</div></div>
+      </section>
+    </div>
     </div>
   `;
 
@@ -453,6 +575,8 @@
       duration: null, durationMode: 'preset', customDuration: '',
       resolution: '', size: '',
       upload: null, uploading: false, uploadSeq: 0,
+      libraryKind: 'all', libraryStatus: 'all', confirmClear: null, clearing: false,
+      libraryMsgTimer: null,
     };
     return self;
   }
@@ -534,6 +658,30 @@
       var btn = e.target.closest('[data-task-id]');
       if (btn) self.selectTask(btn.getAttribute('data-task-id'));
     });
+    this.$('#library-kind').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-kind]');
+      if (!btn) return;
+      self._state.libraryKind = btn.getAttribute('data-kind');
+      self._state.confirmClear = null;
+      self.renderHistory();
+    });
+    this.$('#library-status').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-status]');
+      if (!btn) return;
+      self._state.libraryStatus = btn.getAttribute('data-status');
+      self._state.confirmClear = null;
+      self.renderHistory();
+    });
+    this.$('#clear-failed').addEventListener('click', function () { self.requestClear('failed'); });
+    this.$('#clear-scope').addEventListener('click', function () { self.requestClear('scope'); });
+    this.$('#confirm-cancel').addEventListener('click', function () {
+      self._state.confirmClear = null;
+      self.renderHistory();
+    });
+    this.$('#confirm-clear').addEventListener('click', function () {
+      var target = self._state.confirmClear;
+      if (target) self.clearTasks(target);
+    });
     this.$('#current-body').addEventListener('click', function (e) {
       var act = e.target.closest('[data-act]');
       if (!act || !self._state.current) return;
@@ -569,8 +717,8 @@
   AiVideoStudio.prototype.api = async function (path, options) {
     var opts = options || {};
     var headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
-    if (opts.body !== undefined) {
-      headers['Content-Type'] = 'application/json';
+    if (opts.body !== undefined || (opts.method && opts.method !== 'GET')) {
+      if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
       headers['X-Requested-With'] = 'ai-video';
     }
     var res = await fetch(this.apiBase() + path, {
@@ -1001,7 +1149,9 @@
     try {
       var data = await this.api('/tasks', { method: 'POST', body: payload });
       st.current = data.task;
+      if (!st.history.some(function (t) { return t.id === data.task.id; })) st.history.unshift(data.task);
       this.renderCurrent();
+      this.renderHistory();
       this.watchTask(data.task.id);
       this.dispatchEvent(new CustomEvent('ai-video-task', { detail: data.task, bubbles: true }));
       if (typeof this.$('#current').scrollIntoView === 'function' && typeof window !== 'undefined' && window.innerWidth < 900) {
@@ -1130,7 +1280,7 @@
 
   AiVideoStudio.prototype.loadHistory = async function () {
     try {
-      var limit = Number(this.getAttribute('history-limit')) || 20;
+      var limit = Number(this.getAttribute('history-limit')) || 50;
       var data = await this.api('/tasks?limit=' + encodeURIComponent(limit));
       this._state.history = data.tasks || [];
       this.renderHistory();
@@ -1151,25 +1301,169 @@
     return 'badge';
   };
 
+  AiVideoStudio.prototype.showLibraryMsg = function (msg, isErr) {
+    var el = this.$('#library-msg');
+    if (this._state.libraryMsgTimer) { clearTimeout(this._state.libraryMsgTimer); this._state.libraryMsgTimer = null; }
+    if (!msg) { el.hidden = true; el.textContent = ''; el.className = 'notice ok'; return; }
+    el.hidden = false;
+    el.textContent = msg;
+    el.className = isErr ? 'notice err' : 'notice ok';
+    var self = this;
+    this._state.libraryMsgTimer = setTimeout(function () { self.showLibraryMsg(''); }, 4000);
+  };
+
+  // 计算当前筛选下的清空范围：failed=清空失败，scope=清空当前筛选对应的终态任务
+  AiVideoStudio.prototype.clearTarget = function (mode) {
+    var st = this._state;
+    var kind = st.libraryKind === 'video' || st.libraryKind === 'image' ? st.libraryKind : '';
+    if (mode === 'failed') {
+      var failedCount = historyCounts(filterHistory(st.history, { kind: kind || 'all', status: 'failed' })).failed;
+      if (!failedCount) return null;
+      return { kind: kind, status: 'failed', count: failedCount };
+    }
+    var status = st.libraryStatus;
+    if (status === 'active') return null;
+    var statusParam = status === 'succeeded' || status === 'failed' ? status : '';
+    if (!kind && !statusParam) return null;
+    var n = 0;
+    st.history.forEach(function (t) {
+      if (!t) return;
+      if (kind && taskKind(t) !== kind) return;
+      if (statusParam && t.status !== statusParam) return;
+      if (TERMINAL[t.status]) n++;
+    });
+    if (!n) return null;
+    return { kind: kind, status: statusParam, count: n };
+  };
+
+  AiVideoStudio.prototype.clearTargetLabel = function (target) {
+    var kindText = target.kind === 'video' ? '视频库' : target.kind === 'image' ? '图片库' : '全部作品';
+    var statusText = target.status === 'failed' ? '失败任务' : target.status === 'succeeded' ? '已完成作品' : '已完成和失败任务';
+    return kindText + '中的' + statusText;
+  };
+
+  AiVideoStudio.prototype.requestClear = function (mode) {
+    var target = this.clearTarget(mode);
+    if (!target || this._state.clearing) return;
+    this._state.confirmClear = target;
+    this.renderHistory();
+  };
+
+  AiVideoStudio.prototype.clearTasks = async function (target) {
+    var st = this._state;
+    if (st.clearing) return;
+    st.clearing = true;
+    this.renderHistory();
+    try {
+      var qs = [];
+      if (target.kind) qs.push('kind=' + encodeURIComponent(target.kind));
+      if (target.status) qs.push('status=' + encodeURIComponent(target.status));
+      var data = await this.api('/tasks' + (qs.length ? '?' + qs.join('&') : ''), { method: 'DELETE' });
+      st.confirmClear = null;
+      var cur = st.current;
+      if (cur && TERMINAL[cur.status] &&
+          (!target.kind || taskKind(cur) === target.kind) &&
+          (!target.status || cur.status === target.status)) {
+        st.current = null;
+        this.stopWatching();
+        this.renderCurrent();
+      }
+      this.showLibraryMsg('已清空 ' + (Number(data.deleted) || 0) + ' 个任务');
+      await this.loadHistory();
+    } catch (e) {
+      if (e.status === 401) this.showLogin();
+      else this.showLibraryMsg('清空失败：' + (e.message || '请重试'), true);
+    } finally {
+      st.clearing = false;
+      this.renderHistory();
+    }
+  };
+
+  AiVideoStudio.prototype.libraryThumb = function (t, kind) {
+    var hasMedia = t.status === 'succeeded' && t.previewUrl;
+    if (hasMedia && kind === 'image') {
+      return '<span class="lib-thumb image"><img src="' + escapeHtml(t.previewUrl) + '" alt="" loading="lazy"></span>';
+    }
+    if (hasMedia && kind === 'video') {
+      return '<span class="lib-thumb"><video src="' + escapeHtml(t.previewUrl) + '" muted playsinline preload="metadata" tabindex="-1"></video>' +
+        '<span class="lib-play" aria-hidden="true">▶</span></span>';
+    }
+    if (!TERMINAL[t.status]) {
+      return '<span class="lib-thumb"><span class="lib-placeholder"><span class="lib-spinner"></span><span>' + escapeHtml(statusLabel(t.status)) + '</span></span></span>';
+    }
+    if (t.status === 'failed') {
+      return '<span class="lib-thumb"><span class="lib-placeholder failed"><span class="glyph">!</span><span>生成失败</span></span></span>';
+    }
+    return '<span class="lib-thumb"><span class="lib-placeholder"><span class="glyph">' + (kind === 'image' ? '▧' : '▶') + '</span><span>' + (kind === 'image' ? '图片' : '视频') + '</span></span></span>';
+  };
+
+  AiVideoStudio.prototype.renderLibraryControls = function (counts, filteredCount) {
+    var self = this;
+    var st = this._state;
+    this.shadowRoot.querySelectorAll('#library-kind [data-kind]').forEach(function (btn) {
+      var k = btn.getAttribute('data-kind');
+      btn.setAttribute('aria-pressed', st.libraryKind === k ? 'true' : 'false');
+      btn.textContent = btn.getAttribute('data-label') + ' ' + counts[k];
+    });
+    this.shadowRoot.querySelectorAll('#library-status [data-status]').forEach(function (btn) {
+      var s = btn.getAttribute('data-status');
+      btn.setAttribute('aria-pressed', st.libraryStatus === s ? 'true' : 'false');
+      btn.textContent = btn.getAttribute('data-label') + ' ' + counts[s];
+    });
+    this.$('#library-summary').textContent = counts.all
+      ? '共 ' + counts.all + ' 个 · 视频 ' + counts.video + ' · 图片 ' + counts.image + ' · 进行中 ' + counts.active + ' · 失败 ' + counts.failed
+      : '暂无作品';
+
+    var failedTarget = this.clearTarget('failed');
+    var failedBtn = this.$('#clear-failed');
+    failedBtn.disabled = !failedTarget || st.clearing;
+    failedBtn.textContent = '清空失败' + (failedTarget ? '（' + failedTarget.count + '）' : '');
+
+    var scopeTarget = this.clearTarget('scope');
+    var scopeBtn = this.$('#clear-scope');
+    scopeBtn.hidden = !(st.libraryKind !== 'all' || st.libraryStatus !== 'all');
+    scopeBtn.disabled = !scopeTarget || st.clearing;
+    scopeBtn.textContent = '清空当前筛选' + (scopeTarget ? '（' + scopeTarget.count + '）' : '');
+
+    var confirm = this.$('#confirm-bar');
+    var target = st.confirmClear;
+    confirm.hidden = !target;
+    if (target) {
+      this.$('#confirm-text').textContent = '确定清空「' + this.clearTargetLabel(target) + '」共 ' + target.count + ' 个任务吗？记录与已生成的文件将永久删除，无法恢复。';
+      this.$('#confirm-clear').disabled = st.clearing;
+      this.$('#confirm-clear').textContent = st.clearing ? '正在清空…' : '确认清空';
+    }
+    return filteredCount;
+  };
+
   AiVideoStudio.prototype.renderHistory = function () {
     var self = this;
+    var st = this._state;
     var root = this.$('#history');
-    var list = this._state.history;
-    if (!list.length) { root.innerHTML = '<div class="empty">还没有任务，生成后会出现在这里。</div>'; return; }
+    var all = st.history;
+    var counts = historyCounts(all);
+    var list = filterHistory(all, { kind: st.libraryKind, status: st.libraryStatus });
+    this.renderLibraryControls(counts, list.length);
+    if (!list.length) {
+      root.innerHTML = '<div class="lib-empty"><span class="glyph">' + (counts.all ? '⌕' : '✦') + '</span><span>' +
+        (counts.all ? '当前筛选下没有任务，试试切换分类或状态。' : '还没有作品，生成后会出现在这里。') + '</span></div>';
+      return;
+    }
     root.innerHTML = list.map(function (t) {
-      var current = self._state.current && self._state.current.id === t.id;
-      var image = isImageTask(t);
-      var statusCls = t.status === 'failed' ? ' failed' : t.status === 'succeeded' ? ' succeeded' : '';
-      var param = image ? (t.resolution || '') : ((t.duration || '') + ' 秒 · ' + (t.resolution || ''));
-      return '<button type="button" class="history-item" data-task-id="' + escapeHtml(t.id) + '" aria-current="' + (current ? 'true' : 'false') + '">' +
-        '<span class="h-type' + (image ? ' image' : '') + '">' + (image ? '图' : '视') + '</span>' +
-        '<span class="h-body">' +
-          '<span class="h-prompt">' + escapeHtml(t.prompt || '') + '</span>' +
-          '<span class="h-meta"><span class="h-status' + statusCls + '">' + escapeHtml(statusLabel(t.status)) + '</span>' +
-            '<span>' + escapeHtml(self.modelLabel(t.model)) + '</span>' +
-            (param ? '<span>' + escapeHtml(param) + '</span>' : '') +
-            '<span>' + escapeHtml(formatTime(t.createdAt)) + '</span>' +
+      var current = st.current && st.current.id === t.id;
+      var kind = taskKind(t);
+      var statusGrp = taskStatusGroup(t);
+      var param = kind === 'image' ? (t.resolution || '') : ((t.duration ? t.duration + ' 秒' : '') + (t.resolution ? ' · ' + t.resolution : ''));
+      var meta = [self.modelLabel(t.model), param].filter(Boolean).join(' · ');
+      return '<button type="button" class="lib-item is-' + statusGrp + '" data-task-id="' + escapeHtml(t.id) + '" aria-current="' + (current ? 'true' : 'false') + '">' +
+        self.libraryThumb(t, kind) +
+        '<span class="lib-info">' +
+          '<span class="lib-badges"><span class="' + self.statusBadgeClass(t.status) + '">' + escapeHtml(statusLabel(t.status)) + '</span>' +
+            '<span class="badge kind">' + (kind === 'image' ? '图片' : '视频') + '</span>' +
+            '<span class="lib-time">' + escapeHtml(formatTime(t.createdAt)) + '</span>' +
           '</span>' +
+          '<span class="lib-prompt">' + escapeHtml(t.prompt || '') + '</span>' +
+          '<span class="lib-meta">' + escapeHtml(meta) + '</span>' +
         '</span>' +
       '</button>';
     }).join('');

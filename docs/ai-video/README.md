@@ -247,7 +247,7 @@ location /api/ai-video/ {
 
 ```html
 <script src="/ai-video/ai-video-widget.js"></script>
-<ai-video-studio api-base="/api/ai-video" history-limit="20" default-model="kling-v1-6"></ai-video-studio>
+<ai-video-studio api-base="/api/ai-video" history-limit="60" default-model="kling-v1-6"></ai-video-studio>
 ```
 
 - 组件使用 Shadow DOM，内部样式不会污染全局；同时读取宿主 CSS 变量（`--primary`、`--card`、`--border`、`--muted` 等）并带默认值。
@@ -258,7 +258,7 @@ location /api/ai-video/ {
   - 提示词：字数计数（超限变红）、按模式切换的灵感示例一键填充、`Ctrl / ⌘ + Enter` 快速提交。
   - 参数：视频为时长胶囊（预设 + 允许时显示“自定义”整数输入）与分辨率；图片为尺寸胶囊；随模型动态联动。
   - 结果区：排队/生成/完成状态、进度条与骨架屏、视频 `<video>` 或图片 `<img>` 预览、下载（含 AI 标识）、复用参数、失败原因与重试建议/重新提交。
-  - 历史任务：类型标识（视频/图片）、状态、模型、参数、时间，点击查看；移动端单列布局。
+  - 作品库：卡片网格展示全部视频与图片作品，支持按类型（全部 / 视频库 / 图片库）与状态（全部 / 已完成 / 进行中 / 失败）筛选，失败作品自动排到最后并弱化显示；支持「清空失败」「清空当前筛选」（带页内二次确认，仅删除已完成/失败任务，进行中任务不可删），删除同时清理已生成文件。移动端自适应多列。
   - SSE 进度（断线自动降级 2 秒轮询）。
 - 事件：`ai-video-task`（创建成功）、`ai-video-done`（任务终态），均为 `bubbles: true` 的 CustomEvent，便于宿主页面监听。
 - React/Vue 接入：在组件 `useEffect`/`onMounted` 中创建 `<ai-video-studio>` 元素并设置 `api-base` 属性即可；或直接放脚本标签 + 自定义元素，不需要打包。
@@ -267,7 +267,7 @@ location /api/ai-video/ {
 
 ## 6. API 说明
 
-统一前缀：`/api/ai-video`。除健康检查外均需现有登录 Cookie；所有写请求必须带 `X-Requested-With: ai-video`（同域 `Origin` 校验），`POST` 需要 `Content-Type: application/json`。
+统一前缀：`/api/ai-video`。除健康检查外均需现有登录 Cookie；所有写请求（POST / PUT / DELETE 等）必须带 `X-Requested-With: ai-video`（同域 `Origin` 校验），`POST` 需要 `Content-Type: application/json`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -275,7 +275,9 @@ location /api/ai-video/ {
 | GET | `/api/ai-video/models` | 可用模型与参数 profile |
 | POST | `/api/ai-video/uploads` | 上传参考图片（原始二进制 body，`Content-Type: image/png\|image/jpeg\|image/webp`，需 `X-Requested-With: ai-video`）→ 201 `{upload:{id,mime,ext,bytes}}`；按文件头识别真实类型，默认上限 10MB |
 | POST | `/api/ai-video/tasks` | 创建任务：视频 `{model, prompt, duration, resolution, image_id?}`；图片 `{model, prompt, size}` → 201 `{task}` |
-| GET | `/api/ai-video/tasks?limit=20&offset=0` | 历史任务列表 |
+| GET | `/api/ai-video/tasks?limit=60&offset=0` | 历史任务列表（`limit` 最大 100） |
+| DELETE | `/api/ai-video/tasks?kind=video|image&status=failed|succeeded` | 批量清理当前用户的终态任务（不传 `kind` 表示全部类型，不传 `status` 表示已完成+失败），同步删除成品文件与费用记录 → `{ok:true,deleted}` |
+| DELETE | `/api/ai-video/tasks/{id}` | 删除单条任务及其成品文件；进行中的任务返回 `409 task_active` |
 | GET | `/api/ai-video/tasks/{id}` | 查询任务 |
 | GET | `/api/ai-video/tasks/{id}/events` | SSE 进度推送（`event: task`，15 秒心跳） |
 | GET | `/api/ai-video/files/{id}?exp=&sig=[&download=1]` | 签名下载/预览视频（`video/mp4`）或图片（`image/png`）（需登录 + 任务归属 + 签名） |

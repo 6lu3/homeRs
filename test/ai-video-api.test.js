@@ -6,6 +6,7 @@ const path = require('node:path');
 const { createAiVideoModule } = require('../lib/ai-video');
 const { makeTempDir, openDb, makeFakeFfmpeg, videoResponse } = require('./helpers/ai-video');
 const { crc32 } = require('../lib/ai-video/ffmpeg');
+const fs = require('node:fs');
 
 function pngChunk(type, data) {
   const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
@@ -393,5 +394,85 @@ test('额度配置变更对已有用户生效，失败任务不占每日额度',
     assert.equal(ctx.mod.store.countTasksSince(u2.id, since), 0);
     ctx.db.prepare("UPDATE aiv_tasks SET status = 'succeeded' WHERE id = ?").run(id);
     assert.equal(ctx.mod.store.countTasksSince(u2.id, since), 1);
+  } finally { ctx.server.close(); }
+});
+
+test('作品库清理：按视频/图片/失败筛选，删除成品文件，进行中任务不可删', async () => {
+  const ctx = await setup({ env: { AI_VIDEO_DAILY_LIMIT: '50', AI_VIDEO_MAX_CONCURRENT_TASKS: '10' } });
+  const csrf = { 'x-requested-with': 'ai-video' };
+  try {
+    // 正常完成一个视频和一个图片任务，得到真实落盘文件
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '视频作品', duration: 5, resolution: '720p' } });
+    assert.equal(r.status, 201);
+    const vDone = await waitTask(ctx, r.body.task.id);
+    assert.equal(vDone.body.task.status, 'succeeded');
+    const vId = vDone.body.task.id;
+    const vRow = ctx.mod.store.getTask(vId);
+    const vFile = ctx.mod.storage.pathFor(vRow.stored_key, vRow.stored_ext || 'mp4');
+    assert.equal(fs.existsSync(vFile), true);
+
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'gpt-image-2', prompt: '图片作品', size: '1024x1024' } });
+    assert.equal(r.status, 201);
+    const iDone = await waitTask(ctx, r.body.task.id);
+    assert.equal(iDone.body.task.status, 'succeeded');
+    const iId = iDone.body.task.id;
+    const iRow = ctx.mod.store.getTask(iId);
+    const iFile = ctx.mod.storage.pathFor(iRow.stored_key, iRow.stored_ext || 'png');
+    assert.equal(fs.existsSync(iFile), true);
+
+    // 直接插入失败任务与进行中任务
+    const owner = ctx.mod.store.ensureUser('owner', { dailyLimit: 50, maxConcurrent: 10 });
+    const base = { userId: owner.id, prompt: 'x', promptHash: 'h', promptLength: 1, duration: 5, resolution: '720p', now: ctx.clock.t };
+    const fv = ctx.mod.store.createTask({ ...base, model: 'kling-v1-6', kind: 'video' });
+    ctx.mod.store.updateTask(fv.id, { status: 'failed', error_code: 'unknown_error', error_message: '失败' });
+    const fi = ctx.mod.store.createTask({ ...base, model: 'gpt-image-2', kind: 'image', resolution: '1024x1024' });
+    ctx.mod.store.updateTask(fi.id, { status: 'failed', error_code: 'unknown_error', error_message: '失败' });
+    const active = ctx.mod.store.createTask({ ...base, model: 'kling-v1-6', kind: 'video' });
+
+    // 非法过滤条件
+    r = await req(ctx.base, 'DELETE', '/api/ai-video/tasks?status=processing', { headers: csrf });
+    assert.equal(r.status, 400);
+    r = await req(ctx.base, 'DELETE', '/api/ai-video/tasks?kind=audio', { headers: csrf });
+    assert.equal(r.status, 400);
+    // 缺少 CSRF 头被拒
+    r = await req(ctx.base, 'DELETE', '/api/ai-video/tasks?status=failed');
+    assert.equal(r.status, 403);
+
+    // 清空视频库里的失败任务：只删 fv，不影响失败图片和进行中任务
+    r = await req(ctx.base, 'DELETE', '/api/ai-video/tasks?kind=video&status=failed', { headers: csrf });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.deleted, 1);
+    assert.equal(ctx.mod.store.getTask(fv.id), null);
+    assert.ok(ctx.mod.store.getTask(fi.id));
+
+    // 其他用户不能删除任务
+    r = await req(ctx.base, 'DELETE', `/api/ai-video/tasks/${iId}`, { cookie: 'inv_session=ok2', headers: csrf });
+    assert.equal(r.status, 404);
+
+    // 进行中任务不可删除
+    r = await req(ctx.base, 'DELETE', `/api/ai-video/tasks/${active.id}`, { headers: csrf });
+    assert.equal(r.status, 409);
+    assert.equal(r.body.code, 'task_active');
+
+    // 清空当前视频库（全部已结束）：删除成功视频与失败视频，保留进行中任务与图片
+    r = await req(ctx.base, 'DELETE', '/api/ai-video/tasks?kind=video', { headers: csrf });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.deleted, 1);
+    assert.equal(ctx.mod.store.getTask(vId), null);
+    assert.equal(fs.existsSync(vFile), false);
+    assert.ok(ctx.mod.store.getTask(active.id));
+
+    // 单条删除图片任务并清理文件
+    r = await req(ctx.base, 'DELETE', `/api/ai-video/tasks/${iId}`, { headers: csrf });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.deleted, 1);
+    assert.equal(fs.existsSync(iFile), false);
+    assert.equal(ctx.mod.store.getTask(iId), null);
+
+    // 清理全部失败（图片失败任务）
+    r = await req(ctx.base, 'DELETE', '/api/ai-video/tasks?status=failed', { headers: csrf });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.deleted, 1);
+    assert.equal(ctx.mod.store.getTask(fi.id), null);
   } finally { ctx.server.close(); }
 });

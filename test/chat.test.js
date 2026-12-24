@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -513,4 +513,125 @@ test('导入时拒绝非法地址、覆盖核心字段、同源重复、换地�
   ]) assert.throws(() => chat.saveProvider({ ...entry, name: '其他', ...change }), e => e.status === 400, JSON.stringify(change));
   assert.throws(() => chat.saveProvider(entry), e => e.status === 409);
   assert.deepEqual((await chat.status()).models.map(m => m.label), ['gpt-test']);
+});
+
+const tinyPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const tinyPngUrl = 'data:image/png;base64,' + tinyPng;
+const pngBuffer = size => {
+  const buf = Buffer.alloc(size);
+  Buffer.from(tinyPng, 'base64').copy(buf);
+  return 'data:image/png;base64,' + buf.toString('base64');
+};
+
+test('问答支持携带图片和文本文件，按接口格式转换为多模态内容', async t => {
+  const sent = [];
+  const { login, post } = await start(t, {
+    env: origin => ({
+      CHAT_API_URL: origin + '/chat/completions',
+      CHAT_API_KEY: 'common-key',
+      CHAT_MODELS: JSON.stringify([
+        { id: 'chat', model: 'provider-chat' },
+        { id: 'responses', model: 'provider-responses', url: origin + '/responses', key: 'response-key', format: 'responses' },
+        { id: 'claude', model: 'provider-claude', url: origin + '/messages', key: 'anthropic-key', format: 'anthropic' },
+      ]),
+    }),
+    provider(req, res, body) {
+      sent.push({ path: req.url, body });
+      if (req.url === '/responses') {
+        return sse(res, [
+          { type: 'response.output_text.delta', delta: '收到' },
+          { type: 'response.completed', response: { status: 'completed' } },
+        ]);
+      }
+      if (req.url === '/messages') {
+        return sse(res, [
+          { type: 'content_block_delta', delta: { type: 'text_delta', text: '收到' } },
+          { type: 'message_stop' },
+        ]);
+      }
+      sse(res, [{ choices: [{ delta: { content: '收到' }, finish_reason: 'stop' }] }, '[DONE]']);
+    },
+  });
+  const cookie = await login();
+  const history = [
+    {
+      role: 'user', content: '看这张图', attachments: [
+        { kind: 'image', name: 'shot.png', mime: 'image/png', dataUrl: tinyPngUrl },
+        { kind: 'file', name: 'note.txt', mime: 'text/plain', text: '第一行\n第二行' },
+      ],
+    },
+    { role: 'assistant', content: '看到了' },
+    { role: 'user', content: '只看文件', attachments: [{ kind: 'file', name: 'a.csv', mime: 'text/csv', text: 'a,b\n1,2' }] },
+  ];
+  for (const model of ['chat', 'responses', 'claude']) {
+    const res = await post(cookie, { model, messages: history });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await ndjson(res), [{ type: 'delta', text: '收到' }, { type: 'done' }]);
+  }
+  const oa = sent[0].body.messages;
+  assert.deepEqual(oa[0].content, [
+    { type: 'text', text: '看这张图' },
+    { type: 'image_url', image_url: { url: tinyPngUrl } },
+    { type: 'text', text: '[文件：note.txt]\n第一行\n第二行' },
+  ]);
+  assert.equal(oa[1].content, '看到了');
+  assert.deepEqual(oa[2].content, [{ type: 'text', text: '只看文件' }, { type: 'text', text: '[文件：a.csv]\na,b\n1,2' }]);
+  const rp = sent[1].body.input;
+  assert.deepEqual(rp[0].content, [
+    { type: 'input_text', text: '看这张图' },
+    { type: 'input_image', image_url: tinyPngUrl },
+    { type: 'input_text', text: '[文件：note.txt]\n第一行\n第二行' },
+  ]);
+  assert.equal(rp[1].content, '看到了');
+  const an = sent[2].body.messages;
+  assert.deepEqual(an[0].content, [
+    { type: 'text', text: '看这张图' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: tinyPng } },
+    { type: 'text', text: '[文件：note.txt]\n第一行\n第二行' },
+  ]);
+  const only = await post(cookie, {
+    model: 'chat',
+    messages: [{ role: 'user', content: '', attachments: [{ kind: 'file', name: 'a.txt', mime: 'text/plain', text: '内容' }] }],
+  });
+  assert.equal(only.status, 200);
+  assert.deepEqual(last(sent).body.messages[0].content, [{ type: 'text', text: '[文件：a.txt]\n内容' }]);
+});
+
+test('问答附件校验：类型、数量、大小、文件长度和助手附件均受限', async t => {
+  const { login, post } = await start(t, {
+    env: origin => ({
+      CHAT_API_URL: origin + '/chat/completions',
+      CHAT_API_KEY: 'common-key',
+      CHAT_MODELS: '[{"id":"chat","model":"chat-model"}]',
+    }),
+  });
+  const cookie = await login();
+  const image = { kind: 'image', name: 'a.png', mime: 'image/png', dataUrl: tinyPngUrl };
+  const status = messages => post(cookie, { model: 'chat', messages }).then(res => res.status);
+  assert.equal(await status([{ role: 'user', content: 'x', attachments: [{ kind: 'image', name: 'a.svg', mime: 'image/svg+xml', dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }] }]), 400);
+  assert.equal(await status([{ role: 'user', content: 'x', attachments: [{ ...image, dataUrl: 'data:image/png;base64,AAAA' }] }]), 400);
+  assert.equal(await status([{ role: 'user', content: 'x', attachments: [{ ...image, dataUrl: 'data:image/png;base64,!!!!' }] }]), 400);
+  assert.equal(await status([{ role: 'user', content: 'x', attachments: Array(5).fill(image) }]), 400);
+  assert.equal(await status([{ role: 'user', content: 'x', attachments: [{ kind: 'file', name: 'a.txt', mime: 'text/plain', text: '字'.repeat(12001) }] }]), 400);
+  assert.equal(await status([{ role: 'user', content: 'x', attachments: Array(4).fill({ kind: 'file', name: 'a.txt', mime: 'text/plain', text: '字'.repeat(7000) }) }]), 400);
+  assert.equal(await status([{ role: 'user', content: 'x', attachments: [{ kind: 'file', name: 'a.txt', mime: 'text/plain', text: '内容' }] }, { role: 'assistant', content: '答', attachments: [image] }]), 400);
+  assert.equal(await status([{ role: 'user', content: '', attachments: [] }]), 400);
+  assert.equal(await status([{ role: 'user', content: 'x', attachments: [{ kind: 'file', name: 'a.txt', mime: 'text/plain', text: '内容' }] }]), 200);
+  // 超过 1MB 的 JSON 请求体可正常提交（服务端为问答上传放宽了读取上限）。
+  assert.equal(await status([{ role: 'user', content: '看图', attachments: [{ kind: 'image', name: 'big.png', mime: 'image/png', dataUrl: pngBuffer(900 * 1024) }] }]), 200);
+  assert.equal(await status([{ role: 'user', content: '看图', attachments: [{ kind: 'image', name: 'huge.png', mime: 'image/png', dataUrl: pngBuffer(4 * 1024 * 1024 + 1) }] }]), 400);
+});
+
+
+test('问答输入区包含图片/文件附件入口，前端会压缩图片并随上下文发送', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+  assert.match(html, /id="chat-attach"/);
+  assert.match(html, /id="chat-file"[^>]*multiple/);
+  assert.match(html, /id="chat-attachments"/);
+  const src = fs.readFileSync(path.join(root, 'public/chat-view.js'), 'utf8');
+  for (const marker of ['addFiles', 'compressImage', 'renderPendingAttachments', 'renderMessageAttachments', 'pendingAttachments', 'entry.attachments', 'contextFor']) {
+    assert.ok(src.includes(marker), marker);
+  }
+  assert.equal(spawnSync(process.execPath, ['--check', path.join(root, 'public/chat-view.js')]).status, 0);
 });

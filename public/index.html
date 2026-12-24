@@ -207,6 +207,8 @@
       <p id="chat-feedback" role="status" aria-atomic="true"></p>
       <form id="chat-form">
         <textarea id="chat-text" aria-label="输入问题" placeholder="输入你的问题…" rows="1" maxlength="8000" dir="auto"></textarea>
+        <div id="chat-attachments" class="chat-attachments" aria-label="待发送附件" hidden></div>
+        <input type="file" id="chat-file" class="hidden" multiple accept="image/png,image/jpeg,image/webp,image/gif,text/*,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yaml,.yml,.ini,.conf,.cfg,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.go,.rs,.c,.h,.cpp,.cs,.php,.rb,.sh,.bash,.zsh,.sql,.html,.htm,.css,.scss,.less,.toml">
         <div class="chat-composer-actions">
           <div class="chat-model-picker">
             <span>模型</span>
@@ -215,13 +217,14 @@
             </button>
           </div>
           <div class="chat-send-actions">
+            <button type="button" id="chat-attach" class="chat-icon" title="添加图片或文件" aria-label="添加图片或文件"><svg class="ico" aria-hidden="true"><use href="#i-image"></use></svg></button>
             <button type="button" id="chat-asr" class="chat-icon asr-btn hidden" data-asr="chat" title="语音输入" aria-label="语音输入"><svg class="ico" aria-hidden="true"><use href="#i-mic"></use></svg><span class="asr-sec"></span></button>
             <button type="submit" id="chat-send" class="chat-icon chat-primary" title="发送问题" aria-label="发送问题" disabled><svg class="ico" aria-hidden="true"><use href="#i-send-up"></use></svg></button>
             <button type="button" id="chat-stop" class="chat-icon chat-primary hidden" title="停止生成" aria-label="停止生成"><svg class="ico" aria-hidden="true"><use href="#i-stop"></use></svg></button>
           </div>
         </div>
       </form>
-      <p class="chat-provider-note">发送时，本轮对话会交给所选模型。</p>
+      <p class="chat-provider-note">发送时，本轮对话会交给所选模型；图片需要模型支持识图。</p>
     </div>
   </div>
   <dialog id="chat-history-dialog" aria-label="对话历史"></dialog>

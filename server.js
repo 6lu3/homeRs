@@ -391,8 +391,8 @@ function readBody(req, limit) {
     req.on('error', reject);
   });
 }
-async function readJson(req) {
-  const buf = await readBody(req, 1024 * 1024);
+async function readJson(req, limit = 1024 * 1024) {
+  const buf = await readBody(req, limit);
   if (!buf.length) return {};
   try { return JSON.parse(buf.toString('utf8')); } catch { throw new HttpError(400, 'JSON 格式错误'); }
 }
@@ -1722,7 +1722,7 @@ route('GET', /^\/api\/chat\/status$/, async (req, res, _m, url) => {
 });
 route('POST', /^\/api\/chat\/respond$/, async (req, res) => {
   requireChatJson(req);
-  const body = await readJson(req);
+  const body = await readJson(req, 14 * 1024 * 1024);
   const client = new AbortController();
   const onClose = () => client.abort();
   if (res.destroyed) return;

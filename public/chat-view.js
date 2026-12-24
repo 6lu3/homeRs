@@ -5,7 +5,13 @@ window.ChatView = (() => {
   const MAX_THREADS = 20;
   const MAX_SAVED_MESSAGES = 80;
   const STORAGE_LIMIT = 1200000;
-  const DEFAULT_LIMITS = { maxMessages: 25, maxInputChars: 8000, maxContextChars: 48000 };
+  const DEFAULT_LIMITS = {
+    maxMessages: 25, maxInputChars: 8000, maxContextChars: 48000,
+    maxAttachments: 4, maxImageBytes: 4 * 1024 * 1024, maxTotalImageBytes: 8 * 1024 * 1024,
+    maxFileChars: 12000, maxAttachmentTextChars: 24000,
+  };
+  const TEXT_FILE_RE = /\.(txt|md|markdown|csv|tsv|json|log|xml|ya?ml|ini|conf|cfg|js|mjs|cjs|ts|tsx|jsx|py|java|go|rs|c|h|cpp|cs|php|rb|sh|bash|zsh|sql|html?|css|scss|less|toml)$/i;
+  const IMAGE_FILE_RE = /\.(png|jpe?g|webp|gif)$/i;
 
   function create(view, { api, onBack, onExpired, confirmDelete }) {
     const el = id => document.getElementById(id);
@@ -27,6 +33,9 @@ window.ChatView = (() => {
     const messages = el('chat-messages');
     const sendButton = el('chat-send');
     const stopButton = el('chat-stop');
+    const attachButton = el('chat-attach');
+    const attachInput = el('chat-file');
+    const attachBox = el('chat-attachments');
 
     const providerDialog = el('chat-provider-dialog');
     const providerExisting = el('chat-provider-existing');
@@ -64,6 +73,7 @@ window.ChatView = (() => {
     let configMessage = '';
     let modelChoices = [], autoModels = false, statusLoading = false;
     let request = null;
+    let pendingAttachments = [], attachBusy = false;
     let visible = false, statusToken = 0, draftToken = 0;
 
     let providers = [];
@@ -72,6 +82,21 @@ window.ChatView = (() => {
     let providerBusy = false;
     const selectedModels = new Map();
     let previewRows = new Map();
+
+    function sanitizeSavedAttachments(value) {
+      if (!Array.isArray(value)) return [];
+      return value.filter(item => item && (item.kind === 'image' || item.kind === 'file') && typeof item.name === 'string')
+        .slice(0, DEFAULT_LIMITS.maxAttachments).map(item => {
+          const name = item.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120) || '附件';
+          const mime = typeof item.mime === 'string' ? item.mime.slice(0, 120) : '';
+          if (item.kind === 'image') {
+            const dataUrl = typeof item.dataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(item.dataUrl) ? item.dataUrl : '';
+            return dataUrl ? { kind: 'image', name, mime: mime || 'image/jpeg', dataUrl } : { kind: 'image', name, mime: mime || 'image/jpeg' };
+          }
+          const text = typeof item.text === 'string' ? item.text.slice(0, DEFAULT_LIMITS.maxFileChars) : '';
+          return text ? { kind: 'file', name, mime: mime || 'text/plain', text, ...(item.truncated ? { truncated: true } : {}) } : null;
+        }).filter(Boolean);
+    }
 
     function readSaved() {
       const initial = { threads: [], selected: '', model: '' };
@@ -82,13 +107,18 @@ window.ChatView = (() => {
           .slice(0, MAX_THREADS).map(thread => ({
             id: thread.id,
             messages: thread.messages.filter(message => ['user', 'assistant'].includes(message?.role)
-              && typeof message.text === 'string' && message.text).slice(-MAX_SAVED_MESSAGES)
-              .map(message => ({
-                role: message.role,
-                text: message.text,
-                model: typeof message.model === 'string' ? message.model : '',
-                interrupted: Boolean(message.interrupted),
-              })),
+              && ((typeof message.text === 'string' && message.text)
+                || (Array.isArray(message.attachments) && message.attachments.length))).slice(-MAX_SAVED_MESSAGES)
+              .map(message => {
+                const attachments = sanitizeSavedAttachments(message.attachments);
+                return {
+                  role: message.role,
+                  text: typeof message.text === 'string' ? message.text : '',
+                  model: typeof message.model === 'string' ? message.model : '',
+                  interrupted: Boolean(message.interrupted),
+                  ...(attachments.length ? { attachments } : {}),
+                };
+              }),
           })).filter(thread => thread.messages.length);
         return { threads, selected: data.selected, model: typeof data.model === 'string' ? data.model : '' };
       } catch { return initial; }
@@ -120,8 +150,8 @@ window.ChatView = (() => {
     }
 
     function label(thread) {
-      return (thread.messages.find(message => message.role === 'user')?.text || '对话')
-        .trim().replace(/\s+/g, ' ').slice(0, 80);
+      const first = thread.messages.find(message => message.role === 'user');
+      return ((first?.text || first?.attachments?.[0]?.name || '对话').trim().replace(/\s+/g, ' ').slice(0, 80)) || '对话';
     }
 
     function addIcon(button, symbol) {
@@ -259,11 +289,170 @@ window.ChatView = (() => {
     }
 
     function updateComposer() {
-      sendButton.disabled = !enabled || Boolean(request) || !text.value.trim() || !selectedModelId;
+      sendButton.disabled = !enabled || Boolean(request) || (!text.value.trim() && !pendingAttachments.length) || !selectedModelId;
       sendButton.classList.toggle('hidden', Boolean(request));
       stopButton.classList.toggle('hidden', !request);
+      attachButton.disabled = Boolean(request) || attachBusy;
       text.style.height = 'auto';
       if (text.scrollHeight) text.style.height = text.scrollHeight + 'px';
+    }
+
+    function attachIcon(symbol) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'ico');
+      svg.setAttribute('aria-hidden', 'true');
+      const use = document.createElementNS(svg.namespaceURI, 'use');
+      use.setAttribute('href', '#' + symbol);
+      svg.append(use);
+      return svg;
+    }
+
+    function isImageFile(file) {
+      return /^image\/(png|jpeg|webp|gif)$/i.test(file.type || '') || IMAGE_FILE_RE.test(file.name || '');
+    }
+
+    function isTextFile(file) {
+      const type = file.type || '';
+      return /^text\//i.test(type) || /^application\/(json|xml|javascript|x-yaml|yaml)$/i.test(type) || TEXT_FILE_RE.test(file.name || '');
+    }
+
+    function compressImage(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const width = img.naturalWidth, height = img.naturalHeight;
+            if (!width || !height) throw new Error('empty image');
+            const scale = Math.min(1, 1280 / Math.max(width, height), Math.sqrt(1.5e6 / (width * height)));
+            const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('canvas unavailable');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            let out = canvas.toDataURL('image/jpeg', 0.82);
+            if (out.length > 1.2e6) out = canvas.toDataURL('image/jpeg', 0.62);
+            resolve(out);
+          } catch (error) { reject(error); }
+          finally { URL.revokeObjectURL(url); }
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode failed')); };
+        img.src = url;
+      });
+    }
+
+    function renderPendingAttachments() {
+      attachBox.replaceChildren();
+      attachBox.hidden = !pendingAttachments.length;
+      for (const item of pendingAttachments) {
+        const chip = document.createElement('div');
+        chip.className = 'chat-attach-chip';
+        if (item.kind === 'image' && item.dataUrl) {
+          const img = document.createElement('img');
+          img.src = item.dataUrl;
+          img.alt = item.name;
+          chip.append(img);
+        } else {
+          chip.append(attachIcon(item.kind === 'image' ? 'i-image' : 'i-file-text'));
+        }
+        const name = document.createElement('span');
+        name.className = 'chat-attach-name';
+        name.textContent = item.name;
+        chip.append(name);
+        if (item.kind === 'file' && item.truncated) {
+          const meta = document.createElement('span');
+          meta.className = 'chat-attach-meta';
+          meta.textContent = '已截断';
+          chip.append(meta);
+        }
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'chat-attach-remove';
+        remove.title = '移除 ' + item.name;
+        remove.setAttribute('aria-label', remove.title);
+        remove.append(attachIcon('i-x'));
+        remove.addEventListener('click', () => {
+          pendingAttachments = pendingAttachments.filter(entry => entry !== item);
+          renderPendingAttachments();
+          updateComposer();
+          text.focus();
+        });
+        chip.append(remove);
+        attachBox.append(chip);
+      }
+    }
+
+    function renderMessageAttachments(attachments) {
+      const box = document.createElement('div');
+      box.className = 'chat-attachments message-attachments';
+      for (const item of attachments) {
+        if (item.kind === 'image' && item.dataUrl) {
+          const img = document.createElement('img');
+          img.className = 'chat-attach-preview';
+          img.src = item.dataUrl;
+          img.alt = item.name || '图片';
+          img.loading = 'lazy';
+          box.append(img);
+        } else {
+          const chip = document.createElement('span');
+          chip.className = 'chat-attach-chip';
+          chip.append(attachIcon(item.kind === 'image' ? 'i-image' : 'i-file-text'));
+          const name = document.createElement('span');
+          name.className = 'chat-attach-name';
+          name.textContent = item.name || '附件';
+          chip.append(name);
+          box.append(chip);
+        }
+      }
+      return box;
+    }
+
+    async function addFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length || attachBusy) return;
+      attachBusy = true;
+      updateComposer();
+      let problem = '';
+      try {
+        for (const file of files) {
+          if (pendingAttachments.length >= limits.maxAttachments) {
+            problem = `每条消息最多添加 ${limits.maxAttachments} 个附件`;
+            break;
+          }
+          const name = (file.name || '附件').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120) || '附件';
+          if (isImageFile(file)) {
+            if (file.size > 30 * 1024 * 1024) { problem = `图片 ${name} 超过 30MB，无法添加`; continue; }
+            try {
+              const dataUrl = await compressImage(file);
+              const bytes = Math.floor((dataUrl.length - dataUrl.indexOf(',') - 1) * 3 / 4);
+              if (bytes > limits.maxImageBytes) { problem = `图片 ${name} 压缩后仍超过大小限制`; continue; }
+              pendingAttachments.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2), kind: 'image', name, mime: 'image/jpeg', size: bytes, dataUrl });
+            } catch { problem = `图片 ${name} 无法读取`; }
+            continue;
+          }
+          if (isTextFile(file)) {
+            const used = pendingAttachments.reduce((sum, item) => sum + (item.kind === 'file' ? item.text.length : 0), 0);
+            let content;
+            try { content = await file.text(); } catch { problem = `文件 ${name} 无法读取`; continue; }
+            content = content.replace(/\u0000/g, '');
+            if (!content.trim()) { problem = `文件 ${name} 是空的`; continue; }
+            let truncated = false;
+            if (content.length > limits.maxFileChars) { content = content.slice(0, limits.maxFileChars); truncated = true; }
+            if (used + content.length > limits.maxAttachmentTextChars) { problem = `文本文件合计不能超过 ${limits.maxAttachmentTextChars} 字`; continue; }
+            pendingAttachments.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2), kind: 'file', name, mime: file.type || 'text/plain', size: file.size, text: content, truncated });
+            continue;
+          }
+          problem = `仅支持图片或文本文件：${name}`;
+        }
+      } finally {
+        attachBusy = false;
+        renderPendingAttachments();
+        updateComposer();
+        if (problem) setFeedback(problem, true);
+      }
     }
 
     async function loadStatus(refresh = false) {
@@ -710,7 +899,11 @@ window.ChatView = (() => {
       row.append(answer);
       if (message.role === 'user' || pending) {
         answer.classList.toggle('streaming', pending);
-        answer.textContent = message.text;
+        answer.textContent = message.text || '';
+        if (message.role === 'user' && Array.isArray(message.attachments) && message.attachments.length) {
+          answer.classList.add('has-attachments');
+          answer.append(renderMessageAttachments(message.attachments));
+        }
       } else {
         finishMessage(row, answer, message);
       }
@@ -767,6 +960,8 @@ window.ChatView = (() => {
       draftToken++;
       current = thread;
       text.value = '';
+      pendingAttachments = [];
+      renderPendingAttachments();
       renderMessages();
       historyUi();
       showAvailability();
@@ -788,11 +983,29 @@ window.ChatView = (() => {
 
     function contextFor(thread) {
       const answer = [];
-      let chars = 0;
+      let chars = 0, fileChars = 0, imageBytes = 0;
       for (const msg of thread.messages.slice(-limits.maxMessages).reverse()) {
-        if (chars + msg.text.length > limits.maxContextChars) break;
-        answer.unshift({ role: msg.role, content: msg.text });
-        chars += msg.text.length;
+        const attachments = (Array.isArray(msg.attachments) ? msg.attachments : [])
+          .filter(item => item.kind === 'file'
+            ? typeof item.text === 'string' && item.text
+            : typeof item.dataUrl === 'string' && item.dataUrl)
+          .slice(0, limits.maxAttachments);
+        const fileLen = attachments.reduce((sum, item) => sum + (item.kind === 'file' ? item.text.length : 0), 0);
+        const imageSize = attachments.reduce((sum, item) => sum + (item.kind === 'image'
+          ? Math.floor((item.dataUrl.length - item.dataUrl.indexOf(',') - 1) * 3 / 4) : 0), 0);
+        const msgChars = msg.text.length + fileLen;
+        if (chars + msgChars > limits.maxContextChars) break;
+        if (fileChars + fileLen > limits.maxAttachmentTextChars || imageBytes + imageSize > limits.maxTotalImageBytes) break;
+        const entry = { role: msg.role, content: msg.text };
+        if (attachments.length) {
+          entry.attachments = attachments.map(item => item.kind === 'image'
+            ? { kind: 'image', name: item.name, mime: item.mime || 'image/jpeg', dataUrl: item.dataUrl }
+            : { kind: 'file', name: item.name, mime: item.mime || 'text/plain', text: item.text });
+        }
+        answer.unshift(entry);
+        chars += msgChars;
+        fileChars += fileLen;
+        imageBytes += imageSize;
       }
       if (answer[0]?.role === 'assistant') answer.shift();
       return answer;
@@ -858,14 +1071,17 @@ window.ChatView = (() => {
 
     async function submit() {
       const prompt = text.value.trim();
-      if (!enabled || request || !prompt || !selectedModelId) return;
+      if (!enabled || request || (!prompt && !pendingAttachments.length) || !selectedModelId) return;
       if (prompt.length > limits.maxInputChars) {
         setFeedback(`问题请控制在 ${limits.maxInputChars} 字以内`, true);
         return;
       }
       if (!current) current = { id: window.crypto.randomUUID?.() || Date.now() + '-' + Math.random().toString(36).slice(2), messages: [] };
       const thread = current;
-      const question = { role: 'user', text: prompt };
+      const attachments = pendingAttachments.map(item => item.kind === 'image'
+        ? { kind: 'image', name: item.name, mime: item.mime, dataUrl: item.dataUrl }
+        : { kind: 'file', name: item.name, mime: item.mime, text: item.text, ...(item.truncated ? { truncated: true } : {}) });
+      const question = { role: 'user', text: prompt, ...(attachments.length ? { attachments } : {}) };
       const selected = selectedModelId;
       const chosen = selectedOption();
       thread.messages.push(question);
@@ -878,6 +1094,8 @@ window.ChatView = (() => {
       request = active;
       draftToken++;
       text.value = '';
+      pendingAttachments = [];
+      renderPendingAttachments();
       showEmpty(false);
       messages.append(makeMessage(question).row, active.row);
       goToBottom();
@@ -905,6 +1123,20 @@ window.ChatView = (() => {
 
     form.addEventListener('submit', event => { event.preventDefault(); submit(); });
     text.addEventListener('input', updateComposer);
+    attachButton.addEventListener('click', () => { if (!attachButton.disabled) attachInput.click(); });
+    attachInput.addEventListener('change', () => {
+      const files = Array.from(attachInput.files || []);
+      attachInput.value = '';
+      if (files.length) addFiles(files);
+    });
+    text.addEventListener('paste', event => {
+      const files = event.clipboardData?.files;
+      const plain = event.clipboardData?.getData('text/plain') || '';
+      if (files && files.length && !plain.trim()) {
+        event.preventDefault();
+        addFiles(files);
+      }
+    });
     text.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();

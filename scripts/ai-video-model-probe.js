@@ -306,6 +306,7 @@ async function main() {
     apiKey: config.apiKey,
     timeoutMs: config.timeoutMs,
     imageTimeoutMs: config.imageTimeoutMs,
+    log: msg => console.error('  ' + msg),
   });
 
   let relayIds = null;

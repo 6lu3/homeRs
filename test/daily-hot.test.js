@@ -21,8 +21,8 @@ function baseRaw() {
   };
 }
 
-test('BOARD_IDS 为两张榜', () => {
-  assert.deepEqual(BOARD_IDS, ['general', 'ai']);
+test('BOARD_IDS 为三张榜', () => {
+  assert.deepEqual(BOARD_IDS, ['domestic', 'general', 'ai']);
 });
 
 test('toSnapshot 校验输入', () => {

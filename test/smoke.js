@@ -25,7 +25,7 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
   assert(r.status === 200 && cookie, '登录成功并获得会话');
 
   r = await call('GET', '/api/daily-hot');
-  assert(r.status === 200 && r.body.boards && ['general', 'ai'].every(id => r.body.boards[id] && typeof r.body.boards[id].state === 'string'), '每日热点接口返回两张榜');
+  assert(r.status === 200 && r.body.boards && ['domestic', 'general', 'ai'].every(id => r.body.boards[id] && typeof r.body.boards[id].state === 'string'), '每日热点接口返回三张榜');
 
   r = await call('GET', '/api/locations');
   assert(r.status === 200 && r.body.length > 0, `预置位置 ${r.body.length} 个`);

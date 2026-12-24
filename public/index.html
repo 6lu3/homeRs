@@ -13,12 +13,14 @@
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/chat.css">
 <link rel="stylesheet" href="/fitness.css">
+<link rel="stylesheet" href="/daily-hot.css">
 </head>
 <body>
 
 <svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.2 10.6 12 3.4l8.8 7.2"/><path d="M5.6 9.6V20.2h12.8V9.6"/></symbol>
   <symbol id="i-smart-home" viewBox="0 0 24 24"><path d="M3.2 10.6 12 3.4l8.8 7.2M5.6 9.6V20.2h12.8V9.6M8.8 12.8a4.8 4.8 0 0 1 6.4 0M10.4 15a2.4 2.4 0 0 1 3.2 0M12 17.2h.01"/></symbol>
+  <symbol id="i-trending" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3.2 20.4 7.4v9.2L12 20.8 3.6 16.6V7.4z"/><path d="M3.6 7.4 12 11.6l8.4-4.2"/><path d="M12 11.6v9.2"/></symbol>
   <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2.2l2.3 10.3h10.4L20.4 7H6.1"/><circle cx="9.2" cy="19.2" r="1.3"/><circle cx="17" cy="19.2" r="1.3"/></symbol>
   <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 3.6 3.6 6v14.4L9 18l6 2.4 5.4-2.4V3.6L15 6z"/><path d="M9 3.6V18M15 6v14.4"/></symbol>
@@ -129,6 +131,21 @@
 <section id="view-home" class="screen subview hidden">
   <header class="topbar"><h2><svg class="ico" aria-hidden="true"><use href="#i-home"></use></svg>家庭物资</h2><span id="home-date" class="muted"></span></header>
   <div id="home-body" class="pad home"></div>
+</section>
+
+<!-- 每日热点 -->
+<section id="view-daily-hot" class="screen subview hidden" aria-labelledby="dh-title">
+  <header class="topbar">
+    <button type="button" id="dh-back" class="icon-btn" aria-label="返回首页"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+    <h2 id="dh-title"><svg class="ico" aria-hidden="true"><use href="#i-trending"></use></svg>每日热点</h2>
+  </header>
+  <div class="pad dh-page">
+    <div class="dh-tabs" role="tablist" aria-label="榜单">
+      <button type="button" class="dh-tab" role="tab" id="dh-tab-general" data-board="general" aria-controls="daily-hot-board" aria-selected="true">综合热点</button>
+      <button type="button" class="dh-tab" role="tab" id="dh-tab-ai" data-board="ai" aria-controls="daily-hot-board" aria-selected="false">AI 科技</button>
+    </div>
+    <div id="daily-hot-board" role="tabpanel" aria-labelledby="dh-tab-general"></div>
+  </div>
 </section>
 
 <!-- 智能家居 -->
@@ -927,6 +944,7 @@
 <script src="/chat-view.js"></script>
 <script src="/fitness.js"></script>
 <script src="/fitness-view.js"></script>
+<script src="/daily-hot-view.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

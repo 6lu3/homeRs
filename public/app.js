@@ -577,6 +577,38 @@
     finally { btn.disabled = false; }
   });
 
+  // ---------- 每日热点 ----------
+  const dailyHotState = { boards: null, board: 'general', sources: { general: '', ai: '' }, error: false };
+  let dailyHotSeq = 0;
+  function renderDailyHot() {
+    const board = dailyHotState.board;
+    $$('#view-daily-hot .dh-tab').forEach(t => t.setAttribute('aria-selected', t.dataset.board === board ? 'true' : 'false'));
+    const panel = $('#daily-hot-board');
+    panel.setAttribute('aria-labelledby', 'dh-tab-' + board);
+    if (dailyHotState.error) { panel.innerHTML = '<p class="dh-status">暂时无法获取热点</p>'; return; }
+    const view = dailyHotState.boards && dailyHotState.boards[board];
+    if (!view) {
+      panel.innerHTML = `<p class="dh-status">${dailyHotState.boards ? '暂时无法获取热点' : '加载中…'}</p>`;
+      return;
+    }
+    panel.innerHTML = DailyHotView.render({ view, selectedSource: dailyHotState.sources[board] });
+  }
+  async function enterDailyHot() {
+    dailyHotState.error = false;
+    renderDailyHot();
+    const seq = ++dailyHotSeq;
+    try {
+      const r = await api('/api/daily-hot');
+      if (seq !== dailyHotSeq) return;
+      dailyHotState.boards = r.boards;
+    } catch (err) {
+      if (seq !== dailyHotSeq) return;
+      dailyHotState.error = true;
+      toast(err.message);
+    }
+    if (state.view === 'daily-hot') renderDailyHot();
+  }
+
   // ---------- 视图切换 ----------
   $$('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
   function switchView(view) {
@@ -584,6 +616,7 @@
     if (state.view === 'fitness') fitnessView.leave();
     const leavingHa = state.view === 'ha' && view !== 'ha';
     const leavingChat = state.view === 'chat' && view !== 'chat';
+    const leavingDailyHot = state.view === 'daily-hot' && view !== 'daily-hot';
     if (leavingHa) stopHa();
     if (leavingChat) chatView.leave();
     state.view = view;
@@ -606,6 +639,7 @@
       $('#view-home').classList.remove('hidden');
       if (leavingHa) $('[data-go="ha"]')?.focus();
       if (leavingChat) $('[data-go="chat"]')?.focus();
+      if (leavingDailyHot) $('[data-go="daily-hot"]')?.focus();
       renderHome().catch(err => {
         if (state.view === 'home') toast(err.message);
       });
@@ -621,12 +655,27 @@
     if (view === 'chat') { chatPage.classList.remove('hidden'); chatView.enter(); }
     if (view === 'shopping') { $('#view-shopping').classList.remove('hidden'); renderShopping(); }
     if (view === 'tools') $('#view-tools').classList.remove('hidden');
+    if (view === 'daily-hot') { $('#view-daily-hot').classList.remove('hidden'); enterDailyHot(); }
     if (view === 'menu') { $('#view-menu').classList.remove('hidden'); enterMenu(); }
     if (view === 'fitness') { $('#view-fitness').classList.remove('hidden'); fitnessView.enter(); }
     if (view === 'study') { $('#view-study').classList.remove('hidden'); enterStudy(); }
     if (view === 'work') { $('#view-work').classList.remove('hidden'); enterWork(); }
   }
   $('#ha-back', haPage).addEventListener('click', () => switchView('home'));
+  $('#dh-back').addEventListener('click', () => switchView('home'));
+  $$('#view-daily-hot .dh-tab').forEach(t => t.addEventListener('click', () => {
+    dailyHotState.board = t.dataset.board;
+    renderDailyHot();
+    $('#dh-tab-' + dailyHotState.board)?.focus();
+  }));
+  $('#daily-hot-board').addEventListener('click', e => {
+    const chip = e.target.closest('[data-source]');
+    if (!chip) return;
+    dailyHotState.sources[dailyHotState.board] = chip.dataset.source;
+    renderDailyHot();
+    const same = $$('#daily-hot-board [data-source]').find(b => b.dataset.source === chip.dataset.source);
+    same?.focus();
+  });
   // ---------- 每周菜单 ----------
   const MEAL_NAMES = { breakfast: '早', lunch: '午', dinner: '晚' };
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -2374,6 +2423,7 @@
       <div class="home-shortcuts">
         <button type="button" class="home-tools" data-go="ha"><span class="tool-ico">${ICO('smart-home')}</span><span class="tool-txt"><b>智能家居</b><span>查看与控制家中设备</span></span>${ICO('chevron-right')}</button>
         <button type="button" class="home-tools" data-go="chat"><span class="tool-ico">${ICO('chat')}</span><span class="tool-txt"><b>AI 问答</b><span>打字或语音提问</span></span>${ICO('chevron-right')}</button>
+        <button type="button" class="home-tools" data-go="daily-hot"><span class="tool-ico">${ICO('trending')}</span><span class="tool-txt"><b>每日热点</b><span>综合热点与 AI 科技榜</span></span>${ICO('chevron-right')}</button>
         <button type="button" class="home-tools" data-go="tools"><span class="tool-ico">${ICO('wrench')}</span><span class="tool-txt"><b>日常工具</b><span>菜单、饮食与锻炼、学习与工作</span></span>${ICO('chevron-right')}</button>
       </div>
       ${d.expiring.length ? `<section class="home-block home-expiring"><h3>${ICO('clock')}快到期 / 已过期</h3><div class="home-list">${expiring}</div></section>` : ''}

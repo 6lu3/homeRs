@@ -1,0 +1,30 @@
+/* 每日热点 */
+#view-daily-hot {
+  --dh-width: 900px;
+}
+#view-daily-hot .topbar { padding-inline: max(14px, (100% - var(--dh-width)) / 2); }
+#view-daily-hot .topbar h2 { flex: 1; }
+.dh-page { max-width: var(--dh-width); width: 100%; margin: 0 auto; padding-top: 12px; }
+.dh-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; margin-bottom: 12px; border-radius: var(--radius-btn); background: var(--field-bg); }
+.dh-tab { padding: 9px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 15px; cursor: pointer; }
+.dh-tab[aria-selected="true"] { background: var(--card); color: var(--primary-dark); font-weight: 600; box-shadow: var(--shadow-card); }
+.dh-status { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.dh-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.dh-chip { padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-badge); background: var(--card); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.dh-chip.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-dark); font-weight: 600; }
+.dh-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.dh-item { display: flex; gap: 12px; padding: 14px; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); }
+.dh-rank { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--primary-soft); color: var(--primary-dark); font-weight: 700; font-size: 14px; }
+.dh-body { min-width: 0; flex: 1; }
+.dh-title { display: block; color: var(--primary-dark); font-size: 16px; font-weight: 600; line-height: 1.45; text-decoration: none; overflow-wrap: anywhere; }
+a.dh-title:hover { text-decoration: underline; }
+.dh-why { margin: 6px 0 8px; color: var(--muted); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.dh-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 12px; }
+.dh-src { padding: 2px 8px; border-radius: var(--radius-badge); background: var(--field-bg); color: var(--muted); }
+.dh-link { margin-left: auto; color: var(--primary); text-decoration: none; white-space: nowrap; }
+.dh-link:hover { text-decoration: underline; }
+.dh-empty { margin-top: 24px; text-align: center; }
+.dh-tab:focus-visible, .dh-chip:focus-visible, .dh-title:focus-visible, .dh-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .dh-tab, .dh-chip, .dh-title, .dh-link { transition: none; }
+}

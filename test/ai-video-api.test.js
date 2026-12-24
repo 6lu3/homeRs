@@ -482,3 +482,119 @@ test('作品库清理：按视频/图片/失败筛选，删除成品文件，进
     assert.equal(ctx.mod.store.getTask(fi.id), null);
   } finally { ctx.server.close(); }
 });
+
+
+test('视频文件支持 Range 分段、HEAD 与可缓存预览', async () => {
+  const ctx = await setup();
+  try {
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '海风', duration: 5, resolution: '720p' } });
+    const id = r.body.task.id;
+    r = await waitTask(ctx, id);
+    assert.equal(r.body.task.status, 'succeeded');
+    const url = ctx.base + r.body.task.previewUrl;
+    const full = Buffer.from('FAKE_MP4_WITH_WATERMARK_AND_METADATA');
+    const size = full.length;
+
+    let res = await fetch(url, { headers: { cookie: 'inv_session=ok', range: 'bytes=0-9' } });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get('accept-ranges'), 'bytes');
+    assert.equal(res.headers.get('content-range'), `bytes 0-9/${size}`);
+    assert.equal(res.headers.get('content-length'), '10');
+    assert.match(res.headers.get('cache-control'), /private/);
+    assert.equal(/no-store/.test(res.headers.get('cache-control')), false);
+    assert.ok(Buffer.from(await res.arrayBuffer()).equals(full.subarray(0, 10)));
+
+    res = await fetch(url, { headers: { cookie: 'inv_session=ok', range: 'bytes=10-' } });
+    assert.equal(res.status, 206);
+    assert.equal(res.headers.get('content-range'), `bytes 10-${size - 1}/${size}`);
+    assert.ok(Buffer.from(await res.arrayBuffer()).equals(full.subarray(10)));
+
+    res = await fetch(url, { headers: { cookie: 'inv_session=ok', range: 'bytes=-5' } });
+    assert.equal(res.status, 206);
+    assert.ok(Buffer.from(await res.arrayBuffer()).equals(full.subarray(size - 5)));
+
+    res = await fetch(url, { headers: { cookie: 'inv_session=ok', range: `bytes=${size}-` } });
+    assert.equal(res.status, 416);
+    assert.equal(res.headers.get('content-range'), `bytes */${size}`);
+
+    res = await fetch(url, { method: 'HEAD', headers: { cookie: 'inv_session=ok' } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-length'), String(size));
+    assert.equal(res.headers.get('accept-ranges'), 'bytes');
+    assert.equal((await res.arrayBuffer()).byteLength, 0);
+
+    res = await fetch(url, { headers: { cookie: 'inv_session=ok' } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('accept-ranges'), 'bytes');
+    assert.ok(Buffer.from(await res.arrayBuffer()).equals(full));
+
+    res = await fetch(ctx.base + r.body.task.downloadUrl, { headers: { cookie: 'inv_session=ok' } });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /^attachment;/);
+    assert.match(res.headers.get('cache-control'), /no-store/);
+  } finally { ctx.server.close(); }
+});
+
+test('视频首帧提取为参考图，可反复修改再生成', async () => {
+  const ctx = await setup({ env: { AI_VIDEO_DAILY_LIMIT: '20', AI_VIDEO_MAX_CONCURRENT_TASKS: '5' } });
+  try {
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '城市夜景', duration: 5, resolution: '720p' } });
+    const id = r.body.task.id;
+    r = await waitTask(ctx, id);
+    assert.equal(r.body.task.status, 'succeeded');
+
+    // 缺少 CSRF 头
+    let res = await fetch(ctx.base + `/api/ai-video/tasks/${id}/frame`, {
+      method: 'POST', headers: { cookie: 'inv_session=ok', 'content-type': 'application/json' }, body: '{}',
+    });
+    assert.equal(res.status, 403);
+
+    // 其他用户、不存在的任务、非法时间
+    r = await req(ctx.base, 'POST', `/api/ai-video/tasks/${id}/frame`, { body: {}, cookie: 'inv_session=ok2' });
+    assert.equal(r.status, 404);
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks/no-such-task/frame', { body: {} });
+    assert.equal(r.status, 404);
+    r = await req(ctx.base, 'POST', `/api/ai-video/tasks/${id}/frame`, { body: { time: -1 } });
+    assert.equal(r.status, 400);
+
+    // 成功提取首帧
+    r = await req(ctx.base, 'POST', `/api/ai-video/tasks/${id}/frame`, { body: {} });
+    assert.equal(r.status, 201);
+    assert.ok(r.body.upload && r.body.upload.id);
+    assert.equal(r.body.upload.mime, 'image/jpeg');
+    assert.match(r.body.previewUrl, /^data:image\/jpeg;base64,/);
+    const uploadId = r.body.upload.id;
+    assert.ok(ctx.mod.store.getUpload(uploadId));
+    const framePath = path.join(ctx.dir, 'ai-video', 'uploads', `${uploadId}.jpg`);
+    assert.equal(fs.existsSync(framePath), true);
+    const frameBytes = fs.readFileSync(framePath);
+    assert.equal(frameBytes.subarray(0, 3).toString('hex'), 'ffd8ff');
+    const args = ctx.ffmpeg.readArgs();
+    assert.equal(args[args.indexOf('-frames:v') + 1], '1');
+    assert.ok(args.includes('-ss'));
+    assert.ok(args[args.length - 1].endsWith('.jpg'));
+
+    // 用提取的首帧作为参考图再次提交
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '城市夜景，改成黄昏', duration: 5, resolution: '720p', image_id: uploadId } });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.task.hasImage, true);
+    const secondId = r.body.task.id;
+    r = await waitTask(ctx, secondId);
+    assert.equal(r.body.task.status, 'succeeded');
+
+    // 新视频仍可继续提取首帧，形成可反复修改的链条
+    r = await req(ctx.base, 'POST', `/api/ai-video/tasks/${secondId}/frame`, { body: {} });
+    assert.equal(r.status, 201);
+    assert.notEqual(r.body.upload.id, uploadId);
+    assert.ok(ctx.mod.store.getUpload(r.body.upload.id));
+
+    // 图片任务不支持提取视频首帧
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'gpt-image-2', prompt: '一张图', size: '1024x1024' } });
+    const imgId = r.body.task.id;
+    r = await waitTask(ctx, imgId);
+    assert.equal(r.body.task.status, 'succeeded');
+    r = await req(ctx.base, 'POST', `/api/ai-video/tasks/${imgId}/frame`, { body: {} });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.code, 'invalid_task_kind');
+  } finally { ctx.server.close(); }
+});

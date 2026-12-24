@@ -7,7 +7,7 @@
 - **图片生成**：图片模型走 `/v1/images/generations`，同步返回 URL 或 base64；也可上传参考图（垫图）按图片做修改/再生成——后端支持两种中转站接口并自动回退：JSON `/v1/images/generations` 附加 `image` data URL 字段，或 multipart `/v1/images/edits`（可通过 `imageEditMode` 指定优先方式）。生成后下载/解码并用 FFmpeg 叠加可见水印，写入 PNG 隐式标识（tEXt / iTXt 块），落盘为 `.png` 供签名预览与下载。
 - **所有视频模型可选参考图**：文生视频模型默认 `supportsImage: true`，可附带一张参考图作为首帧/垫图；图生视频模型（`requiresImage: true`）为必填。
 
-前端提供原生 Web Component（Shadow DOM 样式隔离）与独立页面 `/ai-video.html`，首页以同级页内视图嵌入。
+前端提供原生 Web Component（Shadow DOM 样式隔离），只通过首页「AI 创作」同级页内视图使用，不再提供独立页面。
 
 > 中转站：`https://token.sanlingsk.com`，视频 `POST /v1/video/generations`、`GET /v1/video/generations/{task_id}`；图片 `POST /v1/images/generations`（及异步查询 `GET /v1/images/generations/{id}`，待联调确认）；鉴权 `Authorization: Bearer <API_KEY>`，模型探测 `GET /v1/models`。API Key 只存在服务端环境变量，不进入前端、仓库、日志或浏览器请求。
 
@@ -67,7 +67,7 @@
    - 风险：第三方脚本无法直接带自定义头，API 调用方需按文档加头；跨域嵌入需单独配置允许来源。
 
 7. **前端接入：原生 Web Component（Shadow DOM）**
-   - 理由：现有站点无构建链；Web Component 可直接嵌入任意页面且样式完全隔离；同时提供独立页面 `/ai-video.html`。
+   - 理由：现有站点无构建链；Web Component 可直接嵌入任意页面且样式完全隔离；只作为首页页内视图使用，不提供独立页面。
    - 替代：React/Vue 组件（需要打包）；iframe（隔离强但高度通信麻烦）。
    - 限制：需要现代浏览器（支持 Custom Elements / Shadow DOM / EventSource）；低版本浏览器降级为轮询。
 
@@ -139,7 +139,6 @@ lib/ai-video/
   worker.js                           # 任务状态机、重试、成本账本、后处理
   index.js                            # HTTP 路由、鉴权/CSRF、额度、SSE、下载
 public/ai-video/ai-video-widget.js    # Web Component（Shadow DOM）
-public/ai-video.html                  # 独立页面 /ai-video.html
 scripts/ai-video-real-acceptance.js   # 真实联调验收脚本
 scripts/ai-video-model-probe.js       # 模型可用性探测（逐模型提交最小任务）
 deploy/ai-video-install.sh            # 安装 FFmpeg/字体/环境文件/drop-in
@@ -156,7 +155,7 @@ test/ai-video-api.test.js
 test/ai-video-widget.test.js
 test/helpers/ai-video.js
 server.js                             # 仅新增 /api/ai-video/* 前缀分流、启动/停止 worker
-public/app.js                         # 首页新增「AI 视频」入口按钮（跳转 /ai-video.html）
+public/app.js                         # 首页「AI 视频」入口按钮（切换到 AI 创作页内视图）
 package.json                          # npm test 加入 AI 视频测试
 docs/ai-video/README.md               # 本文档
 ```
@@ -190,7 +189,7 @@ cp .env.example .env
 node --no-warnings --env-file=.env server.js
 ```
 
-打开 `http://localhost:3000/` 登录后，首页点击「AI 视频」或直接访问 `http://localhost:3000/ai-video.html`。
+打开 `http://localhost:3000/` 登录后，首页点击「AI 视频」进入 AI 创作页内视图。
 
 ### 4.3 systemd 部署（推荐，与现有站点一致）
 
@@ -238,9 +237,12 @@ location /api/ai-video/ {
 
 ## 5. 前端嵌入说明
 
-### 5.1 独立页面（默认）
+### 5.1 首页页内视图（唯一入口）
 
-访问 `/ai-video.html`（首页已有「AI 视频」入口）。页面加载 `ai-video-widget.js` 并挂载 `<ai-video-studio>`。
+登录后从首页「AI 创作」入口进入。`index.html` 已加载 `ai-video-widget.js` 并挂载 `<ai-video-studio>`，不再提供独立页面。
+
+- **播放优化**：成品文件接口支持 HTTP Range（206 / 416 / HEAD）与私有缓存，FFmpeg 已启用 `faststart`；作品库卡片只显示静态占位，不再批量加载 `<video>`，点击后加载到结果区并滚动定位/自动播放。
+- **修改此视频**：已生成视频的结果区提供「修改此视频」按钮，调用 `POST /api/ai-video/tasks/{id}/frame` 用 FFmpeg 提取首帧作为参考图，自动恢复原提示词与参数，用户补充修改描述后重新生成；新视频仍可继续提取首帧修改，形成可反复迭代的链条（中转站无原生视频编辑接口，本质是首帧参考图 + 提示词修改）。
 
 ### 5.2 嵌入现有页面
 

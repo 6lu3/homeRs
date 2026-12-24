@@ -36,6 +36,8 @@ if (out.endsWith('.png')) {
   const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
   fs.writeFileSync(out, Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IEND', Buffer.alloc(0))]));
+} else if (out.endsWith('.jpg') || out.endsWith('.jpeg')) {
+  fs.writeFileSync(out, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]));
 } else {
   fs.writeFileSync(out, Buffer.from('FAKE_MP4_WITH_WATERMARK_AND_METADATA'));
 }

@@ -102,9 +102,18 @@ test('前端组件使用 Shadow DOM 隔离样式，并通过同域接口调用',
   // 不应出现中转站地址或密钥
   assert.equal(src.includes('token.sanlingsk.com'), false);
   assert.equal(/sk-[A-Za-z0-9]{8,}/.test(src), false);
-  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'ai-video.html'), 'utf8');
-  assert.ok(html.includes('<ai-video-studio'));
-  assert.ok(html.includes('/ai-video/ai-video-widget.js'));
+  // 不再提供独立页面，只在首页页内视图中使用
+  assert.equal(fs.existsSync(path.join(__dirname, '..', 'public', 'ai-video.html')), false);
+  // 作品库不加载 <video>，结果区支持滚动定位与自动播放
+  assert.ok(src.includes('lib-thumb video-ready'));
+  assert.equal(src.includes('lib-thumb"><video'), false);
+  assert.ok(src.includes('scrollToCurrent'));
+  assert.ok(src.includes('this._autoplayCurrent'));
+  // 视频可反复修改：提取首帧 + 恢复参数 + 修改提示
+  assert.ok(src.includes('data-act="tweak"'));
+  assert.ok(src.includes('AiVideoStudio.prototype.tweakTask'));
+  assert.ok(src.includes("id=\"tweak-note\""));
+  assert.ok(src.includes("'/frame'"));
 });
 
 test('AI 视频已作为首页同级页内视图接入', () => {
@@ -118,6 +127,7 @@ test('AI 视频已作为首页同级页内视图接入', () => {
   assert.ok(html.includes('<ai-video-studio api-base="/api/ai-video"'));
   assert.ok(html.includes('/ai-video/ai-video-widget.js'));
   assert.ok(html.includes('/ai-video/ai-video-view.css'));
+  assert.equal(html.includes('ai-video.html'), false);
   assert.ok(app.includes("if (view === 'ai-video') { $('#view-ai-video').classList.remove('hidden')"));
   assert.ok(app.includes("$('#aiv-back').addEventListener"));
   assert.ok(widget.includes('AiVideoStudio.prototype.enter'));

@@ -17,6 +17,7 @@
 //   --env /path/to/env       指定环境变量文件
 //   --limit N                最多探测 N 个模型
 //   --include-unlisted       连 /v1/models 未返回的配置模型也发起任务
+//   --with-image             给可选参考图的视频模型也附带一张 64x64 参考图（验证图生视频/首帧修改链路）
 //   --dry-run                只打印将要发送的探测请求，不实际提交
 //   --out result.json        把结果写入 JSON 文件
 // 脚本不会输出 API Key，也不接触本站数据库与网站接口。
@@ -119,7 +120,7 @@ function pickProbeParams(profile, opts = {}) {
     ? opts.resolution
     : (lowestResolution(resolutions) || profile.defaultResolution || '720p');
   const request = { model: profile.id, prompt, duration, resolution };
-  if (profile.requiresImage && profile.supportsImage !== false) {
+  if (profile.supportsImage !== false && (profile.requiresImage || opts.withImage)) {
     request.imageDataUrl = makePngDataUrl(64);
   }
   return request;
@@ -223,7 +224,7 @@ function parseArgs(argv) {
   const args = {
     kind: '', models: [], size: '', duration: 0, resolution: '', prompt: '',
     timeoutMs: 0, intervalMs: 0, concurrency: 2, limit: 0,
-    envFile: '', out: '', includeUnlisted: false, dryRun: false,
+    envFile: '', out: '', includeUnlisted: false, dryRun: false, withImage: false,
   };
   const list = argv.slice();
   for (let i = 0; i < list.length; i++) {
@@ -242,6 +243,7 @@ function parseArgs(argv) {
     else if (a === '--env') args.envFile = String(nextValue()).trim();
     else if (a === '--out') args.out = String(nextValue()).trim();
     else if (a === '--include-unlisted') args.includeUnlisted = true;
+    else if (a === '--with-image') args.withImage = true;
     else if (a === '--dry-run') args.dryRun = true;
     else if (a === '--help' || a === '-h') args.help = true;
     else throw new Error('未知参数：' + a);
@@ -252,7 +254,7 @@ function parseArgs(argv) {
 function printUsage() {
   console.log('用法：node --no-warnings scripts/ai-video-model-probe.js --kind image|video|all');
   console.log('      node --no-warnings scripts/ai-video-model-probe.js --models id1,id2');
-  console.log('可选：--dry-run --size 1024x1024 --duration 3 --resolution 480p --concurrency 2 --timeout-ms 600000 --out result.json --env /path/to/env');
+  console.log('可选：--dry-run --size 1024x1024 --duration 3 --resolution 480p --concurrency 2 --timeout-ms 600000 --with-image --out result.json --env /path/to/env');
   console.log('说明：会提交真实任务并产生费用；不指定 --kind 或 --models 不会执行。');
 }
 

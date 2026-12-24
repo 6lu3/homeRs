@@ -2,6 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const probe = require('../scripts/ai-video-model-probe.js');
+const src0 = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'scripts', 'ai-video-model-probe.js'), 'utf8');
 
 test('探测脚本：解析环境变量文件（不经过 shell，保留空格与引号处理）', () => {
   const env = probe.parseEnvFile([
@@ -46,6 +47,19 @@ test('探测脚本：选择最小参数与参考图', () => {
   assert.equal(i2v.duration, 5);
   assert.equal(i2v.resolution, '720p');
   assert.match(i2v.imageDataUrl, /^data:image\/png;base64,/);
+
+  // --with-image：给可选参考图的视频模型也带上参考图，用于验证“修改此视频”链路
+  const withImg = probe.pickProbeParams({
+    id: 'kling-v3', kind: 'video', family: 'kling', requiresImage: false, supportsImage: true,
+    durations: [5, 10], defaultDuration: 5, resolutions: ['720p'], defaultResolution: '720p',
+  }, { withImage: true });
+  assert.match(withImg.imageDataUrl, /^data:image\/png;base64,/);
+  const noImg = probe.pickProbeParams({
+    id: 'kling-v3', kind: 'video', family: 'kling', requiresImage: false, supportsImage: true,
+    durations: [5, 10], defaultDuration: 5, resolutions: ['720p'], defaultResolution: '720p',
+  }, {});
+  assert.equal(noImg.imageDataUrl, undefined);
+  assert.ok(src0.includes('--with-image'));
   // 生成的是合法 PNG，宽高写入 IHDR
   const png = Buffer.from(i2v.imageDataUrl.split(',')[1], 'base64');
   assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -73,6 +87,7 @@ test('探测脚本：不泄露密钥且必须显式选择范围', () => {
   assert.ok(src.includes('--kind'));
   assert.ok(src.includes('--models'));
   assert.ok(src.includes('--dry-run'));
+  assert.ok(src.includes('--with-image'));
 });
 
 test('探测脚本：判定图片与视频任务的可用性', async () => {

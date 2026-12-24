@@ -326,14 +326,18 @@
     .side { display: grid; gap: 16px; }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
     .card-head h3 { margin: 0; font-size: 15px; font-weight: 700; }
-    .result { min-height: 240px; }
-    .result-empty { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 36px 14px; }
+    .result { min-height: 0; scroll-margin-top: 12px; }
+    .result-empty {
+      display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+      column-gap: 12px; row-gap: 2px; padding: 4px 2px; text-align: left;
+    }
     .result-empty .orb {
-      width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center;
+      grid-row: 1 / span 2; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
       background: var(--aiv-accent-soft); color: var(--aiv-accent); border: 1px solid rgba(37, 99, 235, .15);
     }
-    .result-empty .orb svg { width: 26px; height: 26px; }
-    .result-empty-title { font-weight: 700; font-size: 15px; }
+    .result-empty .orb svg { width: 20px; height: 20px; }
+    .result-empty-title { grid-column: 2; font-weight: 700; font-size: 14px; }
+    .result-empty .hint { grid-column: 2; font-size: 12.5px; }
     .status-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
     .badge {
       display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px;
@@ -385,6 +389,10 @@
     }
     .confirm-actions { display: flex; gap: 8px; }
     .notice.ok { color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; margin-bottom: 12px; }
+    .notice.info {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; margin-bottom: 4px;
+    }
     .lib-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
     .seg {
       display: inline-flex; gap: 3px; padding: 3px; border-radius: 12px;
@@ -414,7 +422,13 @@
       background: #0f172a; overflow: hidden; color: #e2e8f0;
     }
     .lib-thumb.image { background: repeating-conic-gradient(#f1f5f9 0% 25%, #e2e8f0 0% 50%) 50% / 18px 18px; }
-    .lib-thumb img, .lib-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .lib-thumb.video-ready { background: linear-gradient(135deg, #1e293b, #334155); }
+    .lib-thumb.video-ready::before {
+      content: "▶"; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+      background: rgba(255, 255, 255, .16); color: #fff; font-size: 16px; padding-left: 3px;
+    }
+    .lib-thumb.video-ready .lib-play { display: none; }
+    .lib-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .lib-thumb.image img { object-fit: contain; }
     .lib-placeholder { display: grid; place-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #94a3b8; }
     .lib-placeholder .glyph { font-size: 24px; line-height: 1; }
@@ -489,6 +503,10 @@
               </div>
               <div id="dz-loading" class="dz-loading" hidden>正在上传图片…</div>
             </div>
+          </div>
+          <div id="tweak-note" class="notice info" hidden>
+            <span id="tweak-text"></span>
+            <button type="button" id="tweak-exit" class="link-btn">退出修改</button>
           </div>
           <div class="field">
             <div class="label-row">
@@ -576,7 +594,7 @@
       resolution: '', size: '',
       upload: null, uploading: false, uploadSeq: 0,
       libraryKind: 'all', libraryStatus: 'all', confirmClear: null, clearing: false,
-      libraryMsgTimer: null,
+      libraryMsgTimer: null, tweaking: null, tweakBusy: false,
     };
     return self;
   }
@@ -599,9 +617,10 @@
 
     this.shadowRoot.querySelector('.tabs').addEventListener('click', function (e) {
       var tab = e.target.closest('[data-mode]');
-      if (tab) self.setMode(tab.getAttribute('data-mode'));
+      if (tab) { self.cancelTweak(); self.setMode(tab.getAttribute('data-mode')); }
     });
     this.$('#model').addEventListener('change', function () { self.applyModelProfile(); });
+    this.$('#tweak-exit').addEventListener('click', function () { self.cancelTweak(); });
     this.$('#prompt').addEventListener('input', function () { self.updatePromptHint(); });
     this.$('#prompt').addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); self.submit(); }
@@ -687,6 +706,7 @@
       if (!act || !self._state.current) return;
       if (act.getAttribute('data-act') === 'retry') self.submit(self._state.current);
       else if (act.getAttribute('data-act') === 'reuse') self.reuseTask(self._state.current);
+      else if (act.getAttribute('data-act') === 'tweak') self.tweakTask(self._state.current);
     });
 
     this.loadModels().then(function () { return self.loadHistory(); });
@@ -851,6 +871,7 @@
     this.renderIdeas();
     this.updatePromptHint();
     this.renderUpload(profile);
+    this.renderTweakNote(profile);
     this.updateSubmitState();
   };
 
@@ -994,6 +1015,7 @@
     this.releaseUploadPreview();
     this._state.upload = null;
     this._state.uploading = false;
+    if (this._state.tweaking) { this._state.tweaking = null; this.renderTweakNote(); }
     this.showFormError('');
     this.renderUpload();
     this.updateSubmitState();
@@ -1032,6 +1054,7 @@
     var err = validateUploadFile(file);
     if (err) { this.showFormError(err); return; }
     this.showFormError('');
+    if (this._state.tweaking) { this._state.tweaking = null; this.renderTweakNote(); }
     var seq = ++this._state.uploadSeq;
     this.releaseUploadPreview();
     var previewUrl = '';
@@ -1166,32 +1189,39 @@
     }
   };
 
+  AiVideoStudio.prototype.applyTaskParams = function (task, profile) {
+    var mode = modeForProfile(profile);
+    this.setMode(mode, profile.id);
+    this.$('#prompt').value = task.prompt || '';
+    var st = this._state;
+    if (mode === 'image') {
+      if (profile.sizes.indexOf(task.resolution) !== -1) st.size = task.resolution;
+      this.renderSize(profile);
+    } else {
+      if (profile.durations.indexOf(Number(task.duration)) !== -1) {
+        st.duration = Number(task.duration);
+        st.durationMode = 'preset';
+      } else if (profile.allowCustomDuration && Number(task.duration) >= profile.minDuration && Number(task.duration) <= profile.maxDuration) {
+        st.durationMode = 'custom';
+        st.customDuration = String(task.duration);
+      }
+      if (profile.resolutions.indexOf(task.resolution) !== -1) st.resolution = task.resolution;
+      this.renderDurationChips(profile);
+      this.$('#custom-duration-wrap').hidden = st.durationMode !== 'custom';
+      this.$('#custom-duration').value = st.customDuration || '';
+      this.renderResolution(profile);
+    }
+    this.updatePromptHint();
+    return mode;
+  };
+
   AiVideoStudio.prototype.reuseTask = function (task) {
     if (!task) return;
     var profile = this._state.models.find(function (m) { return m.id === task.model; });
     if (!profile) { this.showFormError('该任务使用的模型当前不可用'); return; }
-    var mode = modeForProfile(profile);
+    this.cancelTweak();
     this.showFormError('');
-    this.setMode(mode, profile.id);
-    this.$('#prompt').value = task.prompt || '';
-    if (mode === 'image') {
-      if (profile.sizes.indexOf(task.resolution) !== -1) this._state.size = task.resolution;
-      this.renderSize(profile);
-    } else {
-      if (profile.durations.indexOf(Number(task.duration)) !== -1) {
-        this._state.duration = Number(task.duration);
-        this._state.durationMode = 'preset';
-      } else if (profile.allowCustomDuration && Number(task.duration) >= profile.minDuration && Number(task.duration) <= profile.maxDuration) {
-        this._state.durationMode = 'custom';
-        this._state.customDuration = String(task.duration);
-      }
-      if (profile.resolutions.indexOf(task.resolution) !== -1) this._state.resolution = task.resolution;
-      this.renderDurationChips(profile);
-      this.$('#custom-duration-wrap').hidden = this._state.durationMode !== 'custom';
-      this.$('#custom-duration').value = this._state.customDuration || '';
-      this.renderResolution(profile);
-    }
-    this.updatePromptHint();
+    this.applyTaskParams(task, profile);
     if (task.hasImage) {
       this.clearUpload();
       this.showFormError(profile.kind === 'image'
@@ -1199,6 +1229,71 @@
         : '已复用提示词与参数；如需继续使用参考图，请重新上传。');
     }
     this.$('#prompt').focus();
+  };
+
+  // “修改此视频”：提取已生成视频的首帧作为参考图，恢复原提示词与参数，便于反复迭代。
+  AiVideoStudio.prototype.renderTweakNote = function (profileArg) {
+    var note = this.$('#tweak-note');
+    var tw = this._state.tweaking;
+    if (!note) return;
+    if (!tw) { note.hidden = true; return; }
+    var profile = profileArg || this.currentProfile();
+    note.hidden = false;
+    var msg;
+    if (!profile || profile.kind === 'image' || !profile.supportsImage) {
+      msg = '当前模型不支持参考图片，请切换到支持参考图片的视频模型后再生成修改后的视频。';
+    } else {
+      msg = '正在修改视频（' + formatTime(tw.createdAt) + '）：已提取该视频首帧作为参考画面。请在提示词中补充想改的地方（例如“改成黄昏”“镜头拉近”），再点击生成；新视频仍可继续这样修改。';
+    }
+    this.$('#tweak-text').textContent = msg;
+  };
+
+  AiVideoStudio.prototype.cancelTweak = function () {
+    if (!this._state.tweaking) return;
+    this._state.tweaking = null;
+    this.renderTweakNote();
+    if (this._state.upload && this._state.upload.fromTweak) this.clearUpload();
+  };
+
+  AiVideoStudio.prototype.tweakTask = async function (task) {
+    if (!task || task.kind === 'image' || isImageTask(task)) { this.showFormError('只有视频支持修改'); return; }
+    if (this._state.tweakBusy) return;
+    var profile = this._state.models.find(function (m) { return m.id === task.model; });
+    if (!profile) { this.showFormError('该任务使用的模型当前不可用'); return; }
+    if (!profile.supportsImage) { this.showFormError('当前模型不支持参考图片，请更换其他视频模型后再修改'); return; }
+    var st = this._state;
+    st.tweakBusy = true;
+    this.showFormError('');
+    try {
+      var data = await this.api('/tasks/' + encodeURIComponent(task.id) + '/frame', { method: 'POST', body: {} });
+      if (!data || !data.upload || !data.upload.id) throw new Error('未获取到视频画面');
+      st.uploadSeq++;
+      this.releaseUploadPreview();
+      st.upload = {
+        id: data.upload.id,
+        name: '视频画面（' + formatTime(task.createdAt) + '）',
+        size: data.upload.bytes || 0,
+        previewUrl: data.previewUrl || '',
+        fromTweak: true,
+      };
+      st.uploading = false;
+      st.tweaking = { id: task.id, createdAt: task.createdAt };
+      this.applyTaskParams(task, profile);
+      this.renderTweakNote(profile);
+      this.renderUpload(profile);
+      this.updateSubmitState();
+      var promptEl = this.$('#prompt');
+      var end = promptEl.value.length;
+      try { promptEl.focus(); promptEl.setSelectionRange(end, end); } catch (e) { /* 忽略 */ }
+      if (typeof promptEl.scrollIntoView === 'function' && typeof window !== 'undefined') {
+        try { promptEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { /* 忽略 */ }
+      }
+    } catch (e) {
+      if (e.status === 401) this.showLogin();
+      else this.showFormError('提取视频画面失败：' + (e.message || '请重试'));
+    } finally {
+      st.tweakBusy = false;
+    }
   };
 
   // ---- 进度订阅与历史 ----
@@ -1265,14 +1360,22 @@
     this._state.pollTimer = setInterval(poll, 2000);
   };
 
+  AiVideoStudio.prototype.scrollToCurrent = function () {
+    var el = this.$('#current');
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { /* 忽略 */ }
+  };
+
   AiVideoStudio.prototype.selectTask = async function (id) {
     try {
       var data = await this.api('/tasks/' + encodeURIComponent(id));
       this._state.current = data.task;
+      this._autoplayCurrent = true;
       this.renderCurrent();
       if (!TERMINAL[data.task.status]) this.watchTask(id);
       else this.stopWatching();
       this.renderHistory();
+      this.scrollToCurrent();
     } catch (e) {
       this.showFormError(e.message || '加载任务失败');
     }
@@ -1385,8 +1488,8 @@
       return '<span class="lib-thumb image"><img src="' + escapeHtml(t.previewUrl) + '" alt="" loading="lazy"></span>';
     }
     if (hasMedia && kind === 'video') {
-      return '<span class="lib-thumb"><video src="' + escapeHtml(t.previewUrl) + '" muted playsinline preload="metadata" tabindex="-1"></video>' +
-        '<span class="lib-play" aria-hidden="true">▶</span></span>';
+      // 作品库只显示静态占位，避免大量 <video> 同时请求视频导致卡顿；点击后在结果区加载播放。
+      return '<span class="lib-thumb video-ready"><span class="lib-play" aria-hidden="true">▶</span></span>';
     }
     if (!TERMINAL[t.status]) {
       return '<span class="lib-thumb"><span class="lib-placeholder"><span class="lib-spinner"></span><span>' + escapeHtml(statusLabel(t.status)) + '</span></span></span>';
@@ -1509,6 +1612,7 @@
       html += '<div class="result-actions">' +
         '<a class="btn primary" href="' + escapeHtml(task.downloadUrl || task.previewUrl) + '" download>下载' + kindText + '（含 AI 标识）</a>' +
         '<button type="button" class="btn ghost" data-act="reuse">复用参数</button>' +
+        (!image && profile && profile.supportsImage ? '<button type="button" class="btn ghost" data-act="tweak">修改此视频</button>' : '') +
         '</div>';
       html += '<div class="meta" style="margin-top:8px">已自动合成“AI 生成”水印与文件元数据标识。</div>';
     }
@@ -1524,6 +1628,16 @@
 
     html += '<div class="result-prompt"><span class="meta">提示词</span><br>' + escapeHtml(task.prompt || '') + '</div>';
     body.innerHTML = html;
+    if (this._autoplayCurrent) {
+      this._autoplayCurrent = false;
+      var video = body.querySelector('video.result-media');
+      if (video && typeof video.play === 'function') {
+        try {
+          var p = video.play();
+          if (p && typeof p.catch === 'function') p.catch(function () { /* 浏览器阻止自动播放时由用户点击播放 */ });
+        } catch (e) { /* 忽略 */ }
+      }
+    }
   };
 
   customElements.define('ai-video-studio', AiVideoStudio);

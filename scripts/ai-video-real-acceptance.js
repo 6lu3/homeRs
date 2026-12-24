@@ -106,7 +106,7 @@ function ok(msg) { console.log('✔ ' + msg); }
     }
     ok(`ffprobe 已确认隐式标识：${JSON.stringify(tags)}`);
   } else {
-    console.log('（未安装 ffprobe，跳过 metadata 检查；请人工确认画面中的“AI 生成”水印）');
+    console.log('（未安装 ffprobe，跳过 metadata 检查；默认不添加画面水印，如需开启可设置 AI_VIDEO_WATERMARK_ENABLED=1）');
   }
 
   console.log('\n验收通过：');

@@ -66,10 +66,10 @@ test('完整链路：创建 → mock 成功 → 下载 → FFmpeg 合成 → 上
   assert.equal(fs.existsSync(file), true);
   assert.equal(fs.readFileSync(file, 'utf8'), 'FAKE_MP4_WITH_WATERMARK_AND_METADATA');
 
-  // FFmpeg 参数带可见水印和隐式元数据
+  // 默认不添加画面水印，只写隐式元数据
   const args = ctx.ffmpeg.readArgs();
-  const vf = args[args.indexOf('-vf') + 1];
-  assert.ok(vf.includes("drawtext=text='AI 生成'"));
+  assert.equal(args.includes('-vf'), false);
+  assert.equal(args.some(a => String(a).includes('drawtext')), false);
   assert.ok(args.filter((a, i) => args[i - 1] === '-metadata').some(m => m.includes('ai_generated=true')));
 
   // 成本账本：提交与轮询成功各一条
@@ -78,6 +78,18 @@ test('完整链路：创建 → mock 成功 → 下载 → FFmpeg 合成 → 上
 
   // 日志不含 prompt 原文
   assert.equal(ctx.logs.join('\n').includes('一只橘猫'), false);
+});
+
+test('只有显式开启 AI_VIDEO_WATERMARK_ENABLED 时才叠加画面水印', async () => {
+  const ctx = setup({ env: { AI_VIDEO_WATERMARK_ENABLED: '1', AI_VIDEO_WATERMARK_TEXT: '测试水印' } });
+  const task = ctx.addTask();
+  await ctx.worker.tick();
+  ctx.advance(1000);
+  await ctx.worker.tick();
+  assert.equal(ctx.store.getTask(task.id).status, 'succeeded');
+  const args = ctx.ffmpeg.readArgs();
+  const vf = args[args.indexOf('-vf') + 1];
+  assert.ok(vf.includes("drawtext=text='测试水印'"));
 });
 
 test('轮询阶段网络异常不误杀任务，恢复后继续成功', async () => {

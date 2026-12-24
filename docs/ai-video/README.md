@@ -2,9 +2,9 @@
 
 在现有个人网站（零依赖 Node.js + 内置 SQLite + Cookie 会话 + systemd）中新增 AI 创作能力，支持三种模式：
 
-- **文生视频**：提交 prompt / 模型 / 时长（预设档位 + 自定义 2~30 秒整数）/ 分辨率，后端通过第三方中转站创建异步任务、轮询状态、下载视频、FFmpeg 合成并写入画面可见水印与文件 metadata 隐式标识、落盘到本地对象存储，最后返回需要登录 + 签名才能访问的 URL。
+- **文生视频**：提交 prompt / 模型 / 时长（预设档位 + 自定义 2~30 秒整数）/ 分辨率，后端通过第三方中转站创建异步任务、轮询状态、下载视频、FFmpeg 合成并写入文件 metadata 隐式标识（默认不添加画面水印）、落盘到本地对象存储，最后返回需要登录 + 签名才能访问的 URL。
 - **图生视频**：先 `POST /api/ai-video/uploads` 上传参考图片（PNG / JPEG / WebP，后端按文件头识别真实类型、默认上限 10MB），再把 `image_id` 随任务提交；后端校验图片归属后按模型 profile 的 `imageField` / `imageFormat` / `imageAsArray` 编码传给上游（默认 data URL；Kling 原始 base64；Vidu `images` 数组；万相 data URL），遇到图片解码/缺字段类参数错误会自动尝试其他常见格式。
-- **图片生成**：图片模型走 `/v1/images/generations`，同步返回 URL 或 base64；也可上传参考图（垫图）按图片做修改/再生成——后端支持两种中转站接口并自动回退：JSON `/v1/images/generations` 附加 `image` data URL 字段，或 multipart `/v1/images/edits`（可通过 `imageEditMode` 指定优先方式）。生成后下载/解码并用 FFmpeg 叠加可见水印，写入 PNG 隐式标识（tEXt / iTXt 块），落盘为 `.png` 供签名预览与下载。
+- **图片生成**：图片模型走 `/v1/images/generations`，同步返回 URL 或 base64；也可上传参考图（垫图）按图片做修改/再生成——后端支持两种中转站接口并自动回退：JSON `/v1/images/generations` 附加 `image` data URL 字段，或 multipart `/v1/images/edits`（可通过 `imageEditMode` 指定优先方式）。生成后下载/解码并用 FFmpeg 转为 PNG，写入隐式标识（tEXt / iTXt 块；默认不添加画面水印），落盘为 `.png` 供签名预览与下载。
 - **参考图能力按模型区分**：Kling（3 个）与万相 `wan3.0-video` 支持可选参考图（首帧参考），也支持「修改此视频」提取首帧反复修改；Vidu 系列经探测其中转站图生视频链路不传参考图（始终报缺少 `Images`），已设置 `supportsImage: false`，仅支持文生视频。
 
 前端提供原生 Web Component（Shadow DOM 样式隔离），只通过首页「AI 创作」同级页内视图使用，不再提供独立页面。
@@ -116,7 +116,7 @@
 14. **测试策略**
     - 全部自动化测试使用 `MockBackend` + 假 FFmpeg 脚本 + 假视频下载响应，离线、不烧钱、可重复。
     - 覆盖：参数校验、状态归一化（Kling/Sora/未知）、错误分类、轮询网络异常不误杀、完整链路（创建→mock 成功→下载→FFmpeg→落盘→签名 URL）、成本账本（提交/轮询/重试/解析失败）、鉴权 401、超额 429、CSRF、SSE、SSRF、日志脱敏、前端组件纯函数。
-    - **必须真实联调**：真实中转站 API Key 跑一条 5 秒 720p 的 Kling 任务，验证提交字段、状态字面量、返回的视频 URL 字段、成本字段与最终成品水印。脚本见 `scripts/ai-video-real-acceptance.js`。
+    - **必须真实联调**：真实中转站 API Key 跑一条 5 秒 720p 的 Kling 任务，验证提交字段、状态字面量、返回的视频 URL 字段、成本字段与最终成品。脚本见 `scripts/ai-video-real-acceptance.js`。
 
 ---
 
@@ -134,7 +134,7 @@ lib/ai-video/
   backend.js                          # 后端接口、中转站适配器、按模型注册表
   mock-backend.js                     # Mock 后端（测试/本地不烧钱）
   store.js                            # SQLite 数据层（aiv_* 表）
-  ffmpeg.js                           # FFmpeg 水印 + metadata 合成
+  ffmpeg.js                           # FFmpeg 合成 + 可选水印 + metadata
   storage.js                          # 本地对象存储 + 签名 URL
   worker.js                           # 任务状态机、重试、成本账本、后处理
   index.js                            # HTTP 路由、鉴权/CSRF、额度、SSE、下载
@@ -174,8 +174,8 @@ docs/ai-video/README.md               # 本文档
 ### 4.1 环境要求
 
 - Node.js ≥ 22.13（现有要求）
-- FFmpeg（含 `libx264`、`drawtext` 滤镜，Debian/Ubuntu 用 `ffmpeg` 包）
-- 中文字体（`fonts-noto-cjk`，水印“AI 生成”需要）
+- FFmpeg（含 `libx264`；如需开启画面水印还需要 `drawtext` 滤镜，Debian/Ubuntu 用 `ffmpeg` 包）
+- 中文字体（`fonts-noto-cjk`，仅在开启画面水印时需要）
 - 可选：`ffprobe`（验收脚本检查 metadata）
 
 ### 4.2 本地启动
@@ -207,7 +207,7 @@ curl -s http://127.0.0.1:3000/api/ai-video/health
 
 > 安全：`/etc/home-inventory/ai-video.env` 仅 root 可读；不要写进仓库、systemd 单元文件或前端。`AI_VIDEO_SIGN_SECRET` 留空时会自动使用现有 `data/config.json` 的会话密钥，也可单独生成。
 
-> **推荐方式（无需编辑环境文件）**：登录网站 →「设置」→「AI 设置」，添加中转站（地址 + API Key）并给「AI 创作（视频 / 图片）」选择它，保存后立即生效，无需改环境变量或重启。安装脚本生成的 `ai-video.env` 已把地址和 Key 留空，直接按下面方式在网页填写即可。页面配置保存在 `data/ai-config.json`，优先于 `AI_VIDEO_BASE_URL` / `AI_VIDEO_API_KEY` / `AI_VIDEO_ENABLED` / `AI_VIDEO_DAILY_LIMIT` / `AI_VIDEO_MAX_CONCURRENT_TASKS`；其余 `AI_VIDEO_*`（FFmpeg、水印、存储、超时等）仍由环境变量控制。点「从环境变量 / 旧配置导入」可把现有 `ai-video.env` 里的中转站和 Key 导入页面管理。视频/图片模型白名单与参数也可在「AI 设置 → AI 创作模型」里增删修改，保存到 `data/ai-video-models.json` 并立即重载（未保存时仍使用 `config/ai-video-models.json` 或 `AI_VIDEO_MODELS_FILE` 指定的文件）。
+> **推荐方式（无需编辑环境文件）**：登录网站 →「设置」→「AI 设置」，添加中转站（地址 + API Key）并给「AI 创作（视频 / 图片）」选择它，保存后立即生效，无需改环境变量或重启。安装脚本生成的 `ai-video.env` 已把地址和 Key 留空，直接按下面方式在网页填写即可。页面配置保存在 `data/ai-config.json`，优先于 `AI_VIDEO_BASE_URL` / `AI_VIDEO_API_KEY` / `AI_VIDEO_ENABLED` / `AI_VIDEO_DAILY_LIMIT` / `AI_VIDEO_MAX_CONCURRENT_TASKS`；其余 `AI_VIDEO_*`（FFmpeg、存储、超时等）仍由环境变量控制；画面水印默认关闭，需要时设置 `AI_VIDEO_WATERMARK_ENABLED=1`。点「从环境变量 / 旧配置导入」可把现有 `ai-video.env` 里的中转站和 Key 导入页面管理。视频/图片模型白名单与参数也可在「AI 设置 → AI 创作模型」里增删修改，保存到 `data/ai-video-models.json` 并立即重载（未保存时仍使用 `config/ai-video-models.json` 或 `AI_VIDEO_MODELS_FILE` 指定的文件）。
 
 ### 4.4 Nginx 反向代理
 
@@ -337,7 +337,7 @@ INVENTORY_PASSWORD='你的登录密码' AI_VIDEO_ACCEPT_BASE='http://你的站�
   node scripts/ai-video-real-acceptance.js
 ```
 
-脚本会：登录 → 检查 `/health` 与模型列表 → 创建 `kling-v3` 5 秒 720p 任务 → 轮询到成功 → 下载签名 URL 成品 → 用 `ffprobe` 检查 metadata 中的 `ai_generated`/“AI 生成”标识（若安装）。预期输出“验收通过”。
+脚本会：登录 → 检查 `/health` 与模型列表 → 创建 `kling-v3` 5 秒 720p 任务 → 轮询到成功 → 下载签名 URL 成品 → 用 `ffprobe` 检查 metadata 中的 `ai_generated` 隐式标识（若安装）。预期输出“验收通过”。
 
 ### 模型可用性探测
 
@@ -392,7 +392,7 @@ node --no-warnings scripts/ai-video-model-probe.js --models wan3.0-video,kling-v
 - [x] 前端只调用同域 `/api/ai-video/*`；`/api/ai-video/*` 是唯一入口，浏览器不直连中转站。
 - [x] 所有接口（除 health）要求现有登录会话；按用户 24 小时额度与并发任务数限流，超额返回 429。
 - [x] 写请求要求 `X-Requested-With: ai-video` + 同源 Origin 校验 + JSON Content-Type，配合 SameSite=Lax Cookie 防 CSRF。
-- [x] 每个成功视频都经 FFmpeg 强制加可见“AI 生成”水印（`drawtext`）和隐式 metadata（`comment`/`description`/`ai_generated=true`/`ai_generated_tool`，`-map_metadata -1` 先清空旧元数据，`use_metadata_tags+faststart` 写入 MP4）；下载文件随文件保留。
+- [x] 每个成功视频都经 FFmpeg 写入隐式 metadata（`comment`/`description`/`ai_generated=true`/`ai_generated_tool`，`-map_metadata -1` 先清空旧元数据，`use_metadata_tags+faststart` 写入 MP4）；画面水印默认关闭，设置 `AI_VIDEO_WATERMARK_ENABLED=1` 时才会用 `drawtext` 叠加。
 - [x] 不改动现有路由、样式、登录；仅新增 `/api/ai-video/*` 分流、首页入口按钮和组件 Shadow DOM。
 - [x] 上游视频下载做 SSRF 校验（协议、认证信息、端口、DNS 解析结果、逐跳重定向、大小/超时上限）。
 - [x] 提供 Mock 后端与离线测试链路，避免真实烧钱。

@@ -468,7 +468,7 @@
             <div class="hero-icon">${SPARK_ICON}</div>
             <div>
               <h3 class="hero-title">AI 创作工作台</h3>
-              <p class="hero-sub">文生视频、图生视频与 AI 图片，一次完成；结果自动添加“AI 生成”标识。</p>
+              <p class="hero-sub">文生视频、图生视频与 AI 图片，一次完成。</p>
             </div>
           </header>
           <div class="tabs" role="tablist" aria-label="创作类型">
@@ -1578,7 +1578,7 @@
     if (!task) {
       body.innerHTML = '<div class="result-empty"><div class="orb">' + SPARK_ICON + '</div>' +
         '<div class="result-empty-title">等待你的第一个创意</div>' +
-        '<div class="hint">在左侧选择模式和模型，写下画面描述后点击生成。结果会自动添加“AI 生成”水印与文件元数据标识。</div></div>';
+        '<div class="hint">在左侧选择模式和模型，写下画面描述后点击生成。</div></div>';
       return;
     }
     var image = isImageTask(task);
@@ -1598,23 +1598,22 @@
         : '<div class="bar" aria-label="进度 ' + progress + '%"><i style="width:' + progress + '%"></i></div>';
       var waiting = task.status === 'queued' || task.status === 'submitting';
       html += '<div class="meta" style="margin-top:8px">' +
-        (waiting ? '任务已提交，等待 AI 服务接收…' : (image ? '正在生成图片并合成水印，离开页面后可稍后在历史任务中查看。' : '正在生成视频并合成水印，离开页面后可稍后在历史任务中查看。')) +
+        (waiting ? '任务已提交，等待 AI 服务接收…' : (image ? '正在生成图片，离开页面后可稍后在历史任务中查看。' : '正在生成视频，离开页面后可稍后在历史任务中查看。')) +
         '</div>';
       html += '<div class="skeleton" aria-hidden="true"></div>';
     }
 
     if (task.status === 'succeeded' && task.previewUrl) {
       if (image) {
-        html += '<div class="media-frame image"><img class="result-media" src="' + escapeHtml(task.previewUrl) + '" alt="AI 生成图片" loading="lazy"></div>';
+        html += '<div class="media-frame image"><img class="result-media" src="' + escapeHtml(task.previewUrl) + '" alt="生成的图片" loading="lazy"></div>';
       } else {
         html += '<div class="media-frame"><video class="result-media" controls playsinline preload="metadata" src="' + escapeHtml(task.previewUrl) + '"></video></div>';
       }
       html += '<div class="result-actions">' +
-        '<a class="btn primary" href="' + escapeHtml(task.downloadUrl || task.previewUrl) + '" download>下载' + kindText + '（含 AI 标识）</a>' +
+        '<a class="btn primary" href="' + escapeHtml(task.downloadUrl || task.previewUrl) + '" download>下载' + kindText + '</a>' +
         '<button type="button" class="btn ghost" data-act="reuse">复用参数</button>' +
         (!image && profile && profile.supportsImage ? '<button type="button" class="btn ghost" data-act="tweak">修改此视频</button>' : '') +
         '</div>';
-      html += '<div class="meta" style="margin-top:8px">已自动合成“AI 生成”水印与文件元数据标识。</div>';
     }
 
     if (task.status === 'failed') {

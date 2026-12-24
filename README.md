@@ -148,13 +148,13 @@ Windows 上双击 `start.bat`（或在本目录执行 `node server.js`），启�
 
 - **文生视频**：选择模型、时长（预设档位，并支持自定义 2~30 秒整数）和分辨率，填写提示词提交异步任务。
 - **图生视频与参考图**：点击 / 拖拽 / 粘贴上传一张参考图片（PNG / JPEG / WebP，默认上限 10MB），后端校验归属后连同提示词提交；普通文生视频模型也可附加可选首帧参考图，声明 `requiresImage` 的图生视频模型为必填。
-- **图片生成**：使用图片模型（当前探测可用：GPT Image 2 / 2.5 Flare / 2.5 Sunburst）按所选尺寸生成图片，支持上传参考图/垫图在原图基础上修改（自动兼容 JSON `image` 字段与 multipart `/v1/images/edits` 两种中转站接口），同步返回后自动加水印与隐式标识。
+- **图片生成**：使用图片模型（当前探测可用：GPT Image 2 / 2.5 Flare / 2.5 Sunburst）按所选尺寸生成图片，支持上传参考图/垫图在原图基础上修改（自动兼容 JSON `image` 字段与 multipart `/v1/images/edits` 两种中转站接口），同步返回后转换为 PNG 并保留隐式标识（默认不添加画面水印）。
 
-页面显示进度、结果预览、下载、复用参数、错误重试和作品库（视频/图片分类、状态筛选、清空失败与清空当前筛选）；结果自动添加可见「AI 生成」水印与隐式标识。
+页面显示进度、结果预览、下载、复用参数、错误重试和作品库（视频/图片分类、状态筛选、清空失败与清空当前筛选）；结果默认不添加画面水印，仅保留文件隐式元数据标识。
 
 - **中转站与密钥**：后端通过中转站的视频与图片生成接口创建/查询任务，`GET /v1/models` 探测可用模型。在网页「设置 → AI 设置」统一配置中转站和 API Key（保存在服务端 `data/ai-config.json`，立即生效），或继续使用服务端环境变量 `AI_VIDEO_API_KEY`；前端只调用同域 `/api/ai-video/*`。
 - **模型参数**：按模型区分配置在 `config/ai-video-models.json`（类型、时长、分辨率、图片尺寸、是否需要参考图、prompt 长度等），提交前校验，非法参数返回明确错误；可增删模型。
-- **AI 标识**：视频由 FFmpeg 加上画面可见的「AI 生成」水印和文件 metadata 隐式标识；图片叠加可见水印并写入 PNG `tEXt` / `iTXt` 隐式标识，下载时随文件保留。
+- **AI 标识**：默认不添加画面水印；视频由 FFmpeg 写入文件 metadata 隐式标识，图片写入 PNG `tEXt` / `iTXt` 隐式标识，下载时随文件保留。需要画面水印时可在环境变量中设置 `AI_VIDEO_WATERMARK_ENABLED=1`（文字由 `AI_VIDEO_WATERMARK_TEXT` 指定，默认「AI 生成」）。
 - **额度与安全**：按用户 24 小时额度和并发任务数限流；写请求要求 `X-Requested-With: ai-video` 且同源；上传图片按文件头识别真实格式并限制大小与归属；下载上游文件做 SSRF 校验；日志脱敏不记录完整 Key 和 prompt；成品通过登录 + 签名 URL 下载。
 - **存储与部署**：成品保存在 `data/ai-video/videos/`，参考图保存在 `data/ai-video/uploads/`；需要系统安装 FFmpeg 与中文字体（`fonts-noto-cjk`）。云服务器执行 `sudo bash deploy/cloud-install.sh`（或 `sudo bash deploy/ai-video-install.sh`）会自动安装依赖、环境文件和 systemd drop-in；中转站和 Key 无需编辑环境文件，登录网页「设置 → AI 设置」填写即可立即生效。视频/图片模型白名单与参数（时长、分辨率、尺寸、参考图字段等）也在网页「设置 → AI 设置 → AI 创作模型」里管理，保存在 `data/ai-video-models.json`，可一键恢复默认。
 - **测试**：离线 Mock 链路覆盖参数校验、状态归一化、重试、完整视频/图片生成链路、图片上传与图生视频、PNG 元数据注入、成本账本、鉴权/限流、SSRF 和前端组件；真实联调验收用 `scripts/ai-video-real-acceptance.js`，模型可用性探测用 `scripts/ai-video-model-probe.js`。

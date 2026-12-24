@@ -252,7 +252,7 @@ test('SSE 推送初始任务状态', async () => {
   } finally { ctx.server.close(); }
 });
 
-test('图片生成：同步返回 → 水印与 PNG 隐式标识 → 图片下载', async () => {
+test('图片生成：同步返回 → 无画面水印、保留 PNG 隐式标识 → 图片下载', async () => {
   const ctx = await setup();
   try {
     let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'gpt-image-2', prompt: '一只赛博猫', size: '1536x1024' } });
@@ -269,7 +269,7 @@ test('图片生成：同步返回 → 水印与 PNG 隐式标识 → 图片下�
     assert.ok(task.previewUrl);
 
     const args = ctx.ffmpeg.readArgs();
-    assert.ok(args.some(a => a.includes('drawtext')));
+    assert.equal(args.some(a => a.includes('drawtext')), false);
     assert.ok(args.includes('png'));
 
     let dl = await fetch(ctx.base + task.previewUrl, { headers: { cookie: 'inv_session=ok' } });
@@ -279,7 +279,7 @@ test('图片生成：同步返回 → 水印与 PNG 隐式标识 → 图片下�
     const bytes = Buffer.from(await dl.arrayBuffer());
     assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
     assert.ok(bytes.includes(Buffer.from('AI-Generated')));
-    assert.ok(bytes.includes(Buffer.from('AI-Watermark')));
+    assert.equal(bytes.includes(Buffer.from('AI-Watermark')), false);
     assert.ok(bytes.includes(Buffer.from('AI 生成', 'utf8')));
 
     dl = await fetch(ctx.base + task.downloadUrl, { headers: { cookie: 'inv_session=ok' } });

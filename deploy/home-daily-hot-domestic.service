@@ -1,0 +1,21 @@
+[Unit]
+Description=家庭物资清点表 国内热点采集
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/home-inventory
+Environment="INVENTORY_DATA=/opt/home-inventory/data"
+Environment="DAILY_HOT_60S_BASE=https://60s.viki.moe"
+Environment="DAILY_HOT_60S_TIMEOUT_MS=15000"
+Environment="DAILY_HOT_60S_DELAY_MS=5000"
+ExecStart=/usr/local/bin/node --no-warnings scripts/daily-hot-domestic-collect.js
+TimeoutStartSec=180s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=home-daily-hot-domestic
+
+[Install]
+WantedBy=multi-user.target

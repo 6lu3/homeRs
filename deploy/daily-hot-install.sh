@@ -48,23 +48,35 @@ REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 sed "s|LAST30DAYS_PYTHON=python3|LAST30DAYS_PYTHON=$PY_PATH|" \
   "$REPO_DIR/deploy/home-daily-hot.service" > /etc/systemd/system/home-daily-hot.service
 cp "$REPO_DIR/deploy/home-daily-hot.timer" /etc/systemd/system/home-daily-hot.timer
+cp "$REPO_DIR/deploy/home-daily-hot-domestic.service" /etc/systemd/system/home-daily-hot-domestic.service
+cp "$REPO_DIR/deploy/home-daily-hot-domestic.timer" /etc/systemd/system/home-daily-hot-domestic.timer
 systemctl daemon-reload
-systemctl enable --now home-daily-hot.timer
+systemctl enable --now home-daily-hot.timer home-daily-hot-domestic.timer
 
-echo "手动运行一次采集..."
+echo "手动运行一次国内热点采集..."
+systemctl start home-daily-hot-domestic.service || true
+systemctl status home-daily-hot-domestic.service --no-pager -l || true
+echo "--- 国内热点最近日志 ---"
+journalctl -u home-daily-hot-domestic -n 30 --no-pager || true
+
+echo ""
+echo "手动运行一次综合热点与 AI 科技采集（可能需要几分钟）..."
 systemctl start home-daily-hot.service || true
 systemctl status home-daily-hot.service --no-pager -l || true
-echo "--- 最近日志 ---"
+echo "--- 综合/AI 最近日志 ---"
 journalctl -u home-daily-hot -n 30 --no-pager || true
 
 echo ""
-echo "下一次执行时间："
-systemctl list-timers home-daily-hot.timer --no-pager || true
+echo "下一次执行时间（国内热点每 30 分钟；综合热点与 AI 科技每天北京时间 08:00）："
+systemctl list-timers home-daily-hot.timer home-daily-hot-domestic.timer --no-pager || true
 echo ""
-echo "可选：在 /etc/systemd/system/home-daily-hot.service 中用 Environment= 增加以下变量，"
-echo "然后执行 systemctl daemon-reload && systemctl restart home-daily-hot.timer："
+echo "可选：在对应 service 文件中用 Environment= 增加以下变量，"
+echo "然后执行 systemctl daemon-reload && systemctl restart home-daily-hot.timer home-daily-hot-domestic.timer："
 echo "  DAILY_HOT_AI_DOMAIN=AI                 AI 榜的领域词"
 echo "  DAILY_HOT_LOOKBACK_DAYS=2              检索窗口（天）"
 echo "  DAILY_HOT_TIMEOUT_MS=300000            每榜超时时间（毫秒）"
 echo "  DAILY_HOT_SOURCES=reddit,hackernews    仅采集这些来源（传给上游 --search，支持 reddit/hackernews/digg/x）"
-echo "查看结果：/opt/home-inventory/data/daily-hot/general.json 与 ai.json"
+echo "  DAILY_HOT_60S_BASE=https://60s.viki.moe   国内热点 60s API 地址"
+echo "  DAILY_HOT_60S_TIMEOUT_MS=15000            国内热点单个请求超时（毫秒）"
+echo "  DAILY_HOT_60S_DELAY_MS=5000               国内热点平台间请求间隔（毫秒）"
+echo "查看结果：/opt/home-inventory/data/daily-hot/ 下的 domestic.json、general.json 与 ai.json"

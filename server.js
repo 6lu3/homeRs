@@ -1328,6 +1328,16 @@ route('GET', /^\/api\/dashboard$/, (req, res) => {
   json(res, 200, { today, counts, expiring, low, recent, log });
 });
 
+// 每日热点：读取采集脚本写入 data/daily-hot/ 的两张榜快照
+const { BOARD_IDS, boardView } = require('./lib/daily-hot');
+const { createDailyHotStore } = require('./lib/daily-hot-store');
+const dailyHotStore = createDailyHotStore(path.join(DATA_DIR, 'daily-hot'));
+route('GET', /^\/api\/daily-hot$/, (req, res) => {
+  const boards = {};
+  for (const id of BOARD_IDS) boards[id] = boardView(dailyHotStore.read(id));
+  json(res, 200, { boards });
+});
+
 // ---------- 每周工作记录（纯逻辑见 lib/work.js；长期记录，不自动清理） ----------
 const work = require('./lib/work');
 const WORK_MAX_PEOPLE = 10;

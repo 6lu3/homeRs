@@ -17,10 +17,15 @@ const assert = (c, msg) => { if (!c) throw new Error('FAIL: ' + msg); console.lo
   assert(r.status === 401, '未登录访问小票识别状态被拒绝');
   r = await call('GET', '/api/asr/status');
   assert(r.status === 401, '未登录访问语音识别状态被拒绝');
+  r = await call('GET', '/api/daily-hot');
+  assert(r.status === 401, '未登录访问每日热点被拒绝');
   r = await json('POST', '/api/login', { password: 'wrong' });
   assert(r.status === 401, '错误密码被拒绝');
   r = await json('POST', '/api/login', { password: 'home1234' });
   assert(r.status === 200 && cookie, '登录成功并获得会话');
+
+  r = await call('GET', '/api/daily-hot');
+  assert(r.status === 200 && r.body.boards && ['general', 'ai'].every(id => r.body.boards[id] && typeof r.body.boards[id].state === 'string'), '每日热点接口返回两张榜');
 
   r = await call('GET', '/api/locations');
   assert(r.status === 200 && r.body.length > 0, `预置位置 ${r.body.length} 个`);

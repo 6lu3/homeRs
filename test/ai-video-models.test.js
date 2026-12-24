@@ -27,20 +27,24 @@ test('按模型 profile 校验参数，非法参数返回明确错误', () => {
   assert.throws(() => validateTaskParams(kling, { prompt: 'x', duration: 12, resolution: '720p' }), /时长只支持/);
 });
 
-test('探测到的模型以实际返回为准，配置可增删', () => {
-  const models = mergeModels({ config, probeIds: ['kling-v1-6', 'sora-2', 'new-model-x'] });
-  assert.deepEqual(models.map(m => m.id), ['kling-v1-6', 'sora-2', 'new-model-x']);
-  const x = findProfile(models, 'new-model-x');
-  assert.equal(x.family, 'generic');
-  assert.equal(x.source, 'probe');
-  assert.deepEqual(x.durations, [5, 10]);
+test('只暴露配置且探测到的视频模型，不混入中转站其他模型', () => {
+  // 中转站返回了很多模型：只保留配置里启用的视频模型，未知模型（如 gpt-4o）不进入列表
+  const models = mergeModels({ config, probeIds: ['gpt-4o', 'kling-v1-6', 'sora-2', 'new-model-x', 'claude-sonnet'] });
+  assert.deepEqual(models.map(m => m.id), ['kling-v1-6', 'sora-2']);
+  assert.equal(findProfile(models, 'new-model-x'), null);
+  assert.equal(findProfile(models, 'gpt-4o'), null);
 
+  // 配置里启用的模型如果中转站没有返回，也隐藏
+  const subset = mergeModels({ config, probeIds: ['kling-v1-6'] });
+  assert.deepEqual(subset.map(m => m.id), ['kling-v1-6']);
+
+  // enabled:false 的模型始终不出现
   const cfg2 = { defaults: config.defaults, models: new Map(config.models) };
   cfg2.models.set('sora-2', { ...cfg2.models.get('sora-2'), enabled: false });
   const m2 = mergeModels({ config: cfg2, probeIds: ['sora-2', 'kling-v1'] });
   assert.deepEqual(m2.map(m => m.id), ['kling-v1']);
 
-  // 探测失败时回退配置
+  // 探测失败时回退配置里启用的模型
   const m3 = mergeModels({ config, probeIds: null });
   assert.ok(m3.length >= 9 && findProfile(m3, 'kling-v3'));
 });

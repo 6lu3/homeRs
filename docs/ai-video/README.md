@@ -86,7 +86,7 @@
 10. **按模型参数 profile**
     - `config/ai-video-models.json` 维护每个模型的 `durations/resolutions/defaultDuration/defaultResolution/maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。
     - 提交前按 profile 校验，非法参数返回 400 与明确中文提示。
-    - 启动后调用 `GET /v1/models` 探测实际模型：探测成功时以实际返回为准（未在配置里的模型自动获得通用 profile，`source: probe`）；配置里 `enabled:false` 可禁用；探测失败回退配置文件。缓存 5 分钟。
+    - 启动后调用 `GET /v1/models` 探测实际模型：只暴露 **配置文件里声明且启用、并且中转站实际返回** 的视频模型（不会把中转站的文字/图片等其他模型带进列表）；配置里 `enabled:false` 可禁用；探测失败回退配置文件里启用的模型。缓存 5 分钟。需要新增视频模型时在 `config/ai-video-models.json` 中增加一项。
     - **TODO/适配点**：`lib/ai-video/backend.js` 的 `buildSubmitBody` 中 Kling/Sora/Veo 字段名（如 Sora 可能用 `seconds`/`size`）标注了 TODO；真实联调后按中转站实际响应修改，不改业务层。
 
 11. **前后端通信：SSE + 轮询降级**
@@ -366,7 +366,7 @@ INVENTORY_PASSWORD='你的登录密码' AI_VIDEO_ACCEPT_BASE='http://你的站�
 ## 10. 已知 TODO / 适配点
 
 1. `lib/ai-video/backend.js` `buildSubmitBody`：Kling/Sora/Veo 的真实字段名（如 Sora 的 `seconds`/`size`、Kling 的 `mode`/`aspect_ratio`）需真实联调确认；目前发送 `model/prompt/duration/resolution`，Kling 额外发送 `mode: 'std'`（占位，联调后确认）。
-2. `config/ai-video-models.json` 中每个模型的时长/分辨率是保守初始值，需按 `GET /v1/models` 与实际响应调整。
+2. `config/ai-video-models.json` 中每个模型的时长/分辨率是保守初始值，需按 `GET /v1/models` 与实际响应调整；模型列表只包含该文件中启用的模型，增删视频模型请改这个文件。
 3. 若中转站返回 HTTP 200 但业务错误码不是 `0/200`，当前统一视为错误；若实际错误码结构不同，在 `TokenSanlingBackend.request` 调整。
 4. 本地存储备份需纳入现有备份策略；多实例部署前请换共享存储与外部队列。
 5. 提交超时视为结果未知、不自动重试，避免重复扣费；如中转站提供幂等键可改为安全重试。

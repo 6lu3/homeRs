@@ -39,7 +39,7 @@ function setup({ mockOptions = {}, env = {}, pollTimeoutMs = 60000, submitMaxAtt
   });
   const user = store.ensureUser('owner', { dailyLimit: 10, maxConcurrent: 2 });
   const addTask = (overrides = {}) => store.createTask({
-    userId: user.id, model: 'kling-v1-6', family: 'kling', prompt: '一只橘猫在海边奔跑',
+    userId: user.id, model: 'kling-v3', family: 'kling', prompt: '一只橘猫在海边奔跑',
     promptHash: 'abcdef0123456789', promptLength: 9, duration: 5, resolution: '720p', now: now(), ...overrides,
   });
   return { dir, db, store, config, backend, registry, storage, ffmpeg, clock, now, advance, worker, logs, user, addTask };

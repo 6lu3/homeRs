@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { TokenSanlingBackend, createBackendRegistry } = require('../lib/ai-video/backend');
-const { loadModelConfig, findProfile } = require('../lib/ai-video/models');
+const { loadModelConfig, findProfile, normalizeProfile } = require('../lib/ai-video/models');
 const path = require('node:path');
 
 const KEY = 'sk-test-secret-key-1234567890';
@@ -23,12 +23,12 @@ test('中转站适配层：提交、轮询、模型列表与鉴权头', async ()
       return jsonRes({ data: { task_id: 'k-1', status: 'succeed', video_url: 'https://cdn.example.com/v.mp4', cost: 0.7 } });
     }
     if (url.endsWith('/v1/models')) {
-      return jsonRes({ data: [{ id: 'kling-v1-6' }, { id: 'sora-2' }] });
+      return jsonRes({ data: [{ id: 'kling-v3' }, { id: 'wan3.0-video' }] });
     }
     return jsonRes({ error: 'not found' }, 404);
   };
   const backend = new TokenSanlingBackend({ baseUrl: 'https://token.sanlingsk.com', apiKey: KEY, fetchImpl, timeoutMs: 5000 });
-  const profile = findProfile([...models.models.values()], 'kling-v1-6');
+  const profile = findProfile([...models.models.values()], 'kling-v3');
 
   const submitted = await backend.submit({ prompt: '一只猫', duration: 5, resolution: '720p' }, { profile });
   assert.equal(submitted.upstreamTaskId, 'k-1');
@@ -38,7 +38,7 @@ test('中转站适配层：提交、轮询、模型列表与鉴权头', async ()
   assert.equal(calls[0].opts.method, 'POST');
   assert.equal(calls[0].opts.headers.Authorization, `Bearer ${KEY}`);
   const sent = JSON.parse(calls[0].opts.body);
-  assert.equal(sent.model, 'kling-v1-6');
+  assert.equal(sent.model, 'kling-v3');
   assert.equal(sent.prompt, '一只猫');
   assert.equal(sent.duration, 5);
   assert.equal(sent.resolution, '720p');
@@ -51,7 +51,7 @@ test('中转站适配层：提交、轮询、模型列表与鉴权头', async ()
   assert.equal(polled.cost.amount, 0.7);
 
   const ids = await backend.listModels();
-  assert.deepEqual(ids, ['kling-v1-6', 'sora-2']);
+  assert.deepEqual(ids, ['kling-v3', 'wan3.0-video']);
   assert.equal(calls[2].url, 'https://token.sanlingsk.com/v1/models');
 });
 
@@ -64,10 +64,10 @@ test('中转站错误不泄露 key，并保留状态码', async () => {
   );
   const fetchImpl2 = async () => jsonRes({ code: 400, message: 'bad params' });
   const backend2 = new TokenSanlingBackend({ baseUrl: 'https://token.sanlingsk.com', apiKey: KEY, fetchImpl: fetchImpl2 });
-  await assert.rejects(() => backend2.submit({ prompt: 'x', duration: 5, resolution: '720p' }, { profile: findProfile([...models.models.values()], 'kling-v1-6') }), /bad params/);
+  await assert.rejects(() => backend2.submit({ prompt: 'x', duration: 5, resolution: '720p' }, { profile: findProfile([...models.models.values()], 'kling-v3') }), /bad params/);
   const fetchImpl3 = async () => jsonRes({ data: { status: 'submitted' } });
   const backend3 = new TokenSanlingBackend({ baseUrl: 'https://token.sanlingsk.com', apiKey: KEY, fetchImpl: fetchImpl3 });
-  await assert.rejects(() => backend3.submit({ prompt: 'x', duration: 5, resolution: '720p' }, { profile: findProfile([...models.models.values()], 'kling-v1-6') }), /任务 ID/);
+  await assert.rejects(() => backend3.submit({ prompt: 'x', duration: 5, resolution: '720p' }, { profile: findProfile([...models.models.values()], 'kling-v3') }), /任务 ID/);
   const fetchImpl4 = async () => { const e = new Error('connect failed'); e.code = 'ECONNREFUSED'; throw e; };
   const backend4 = new TokenSanlingBackend({ baseUrl: 'https://token.sanlingsk.com', apiKey: KEY, fetchImpl: fetchImpl4 });
   await assert.rejects(() => backend4.poll('k-1'), err => err.code === 'ECONNREFUSED');
@@ -77,7 +77,7 @@ test('中转站错误不泄露 key，并保留状态码', async () => {
 });
 
 test('图片参考图：JSON 附加 image 字段或 multipart 图片编辑接口', async () => {
-  const seedream = findProfile([...models.models.values()], 'doubao-seedream-4-5-251128');
+  const seedream = normalizeProfile({ id: 'seedream-test', kind: 'image', supportsImage: true, imageEditMode: 'json', sizes: ['1024x1024'], defaultSize: '1024x1024' }, models.defaults);
   const dataUrl = 'data:image/png;base64,iVBORw0KGgo=';
   // 1) JSON /v1/images/generations 带 image 字段
   const jsonCalls = [];

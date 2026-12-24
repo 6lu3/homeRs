@@ -40,6 +40,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function setup({ env = {}, mockOptions = {}, dataDir, db } = {}) {
   const dir = dataDir || makeTempDir();
+  const modCfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'ai-video-models.json'), 'utf8'));
+  if (!modCfg.models.some(m => m.id === 'i2v_720')) {
+    modCfg.models.push({ id: 'i2v_720', family: 'i2v', label: '图生视频测试', durations: [5, 10], resolutions: ['720p', '1080p'], supportsImage: true, requiresImage: true, enabled: true });
+  }
+  const modelsFile = path.join(dir, 'models-test.json');
+  fs.writeFileSync(modelsFile, JSON.stringify(modCfg));
   const database = db || openDb(dir);
   const ffmpeg = makeFakeFfmpeg(dir);
   const clock = { t: Date.parse('2026-12-24T00:00:00.000Z') };
@@ -50,7 +56,7 @@ async function setup({ env = {}, mockOptions = {}, dataDir, db } = {}) {
     isAuthed: req => /inv_session=(ok|ok2)/.test(req.headers.cookie || ''),
     getUserId: req => /inv_session=ok2/.test(req.headers.cookie || '') ? 'other' : 'owner',
     env: {
-      AI_VIDEO_BACKEND: 'mock', AI_VIDEO_POLL_INTERVAL_MS: '100', AI_VIDEO_POLL_TIMEOUT_MS: '60000',
+      AI_VIDEO_BACKEND: 'mock', AI_VIDEO_POLL_INTERVAL_MS: '100', AI_VIDEO_POLL_TIMEOUT_MS: '60000', AI_VIDEO_MODELS_FILE: modelsFile,
       AI_VIDEO_WORKER_INTERVAL_MS: '600000', AI_VIDEO_WATERMARK_FONT: '', ...env,
     },
     deps: {
@@ -94,15 +100,15 @@ test('健康检查公开、未登录 401、CSRF 防护', async () => {
     assert.equal(r.status, 401);
     r = await req(ctx.base, 'GET', '/api/ai-video/tasks', { cookie: '' });
     assert.equal(r.status, 401);
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { cookie: '', body: { model: 'kling-v1-6', prompt: 'x' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { cookie: '', body: { model: 'kling-v3', prompt: 'x' } });
     assert.equal(r.status, 401);
 
     // 缺少安全校验头
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { headers: { 'x-requested-with': '' }, body: { model: 'kling-v1-6', prompt: 'x' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { headers: { 'x-requested-with': '' }, body: { model: 'kling-v3', prompt: 'x' } });
     assert.equal(r.status, 403);
     assert.equal(r.body.code, 'csrf_failed');
     // 跨站 Origin
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { headers: { origin: 'http://evil.example' }, body: { model: 'kling-v1-6', prompt: 'x' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { headers: { origin: 'http://evil.example' }, body: { model: 'kling-v3', prompt: 'x' } });
     assert.equal(r.status, 403);
     assert.equal(r.body.code, 'csrf_origin');
   } finally { ctx.server.close(); }
@@ -113,7 +119,7 @@ test('模型列表、非法参数明确报错', async () => {
   try {
     let r = await req(ctx.base, 'GET', '/api/ai-video/models');
     assert.equal(r.status, 200);
-    const kling = r.body.models.find(m => m.id === 'kling-v1-6');
+    const kling = r.body.models.find(m => m.id === 'kling-v3');
     assert.ok(kling);
     assert.deepEqual(kling.durations, [3, 5, 8, 10, 12, 15]);
     assert.deepEqual(kling.resolutions, ['720p', '1080p']);
@@ -126,19 +132,19 @@ test('模型列表、非法参数明确报错', async () => {
     assert.equal(i2vModel.supportsImage, true);
     assert.equal(i2vModel.requiresImage, true);
 
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '', duration: 5, resolution: '720p' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '', duration: 5, resolution: '720p' } });
     assert.equal(r.status, 400);
     assert.equal(r.body.code, 'invalid_params');
     assert.match(r.body.error, /prompt 不能为空/);
 
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: 'x', duration: 31, resolution: '720p' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: 'x', duration: 31, resolution: '720p' } });
     assert.equal(r.status, 400);
     assert.match(r.body.error, /时长支持/);
 
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: 'x', duration: 7, resolution: '720p' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: 'x', duration: 7, resolution: '720p' } });
     assert.equal(r.status, 201);
 
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: 'x', duration: 5, resolution: '4k' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: 'x', duration: 5, resolution: '4k' } });
     assert.equal(r.status, 400);
     assert.match(r.body.error, /分辨率只支持/);
 
@@ -151,7 +157,7 @@ test('模型列表、非法参数明确报错', async () => {
 test('创建任务 → mock 成功 → 签名下载完整链路', async () => {
   const ctx = await setup();
   try {
-    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '海边日落', duration: 5, resolution: '720p' } });
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '海边日落', duration: 5, resolution: '720p' } });
     assert.equal(r.status, 201);
     const id = r.body.task.id;
     assert.equal(r.body.task.status, 'queued');
@@ -208,9 +214,9 @@ test('超额返回 429 限流：每日额度与并发限制', async () => {
   const db = openDb(dir);
   const ctx = await setup({ env: { AI_VIDEO_DAILY_LIMIT: '1', AI_VIDEO_MAX_CONCURRENT_TASKS: '5' }, dataDir: dir, db });
   try {
-    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '第一条' } });
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '第一条' } });
     assert.equal(r.status, 201);
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '第二条' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '第二条' } });
     assert.equal(r.status, 429);
     assert.equal(r.body.code, 'quota_exceeded');
   } finally { ctx.server.close(); }
@@ -219,9 +225,9 @@ test('超额返回 429 限流：每日额度与并发限制', async () => {
   const db2 = openDb(dir2);
   const ctx2 = await setup({ env: { AI_VIDEO_DAILY_LIMIT: '10', AI_VIDEO_MAX_CONCURRENT_TASKS: '1' }, dataDir: dir2, db: db2 });
   try {
-    let r = await req(ctx2.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '第一条' } });
+    let r = await req(ctx2.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '第一条' } });
     assert.equal(r.status, 201);
-    r = await req(ctx2.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '第二条' } });
+    r = await req(ctx2.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '第二条' } });
     assert.equal(r.status, 429);
     assert.equal(r.body.code, 'concurrency_exceeded');
   } finally { ctx2.server.close(); }
@@ -230,7 +236,7 @@ test('超额返回 429 限流：每日额度与并发限制', async () => {
 test('SSE 推送初始任务状态', async () => {
   const ctx = await setup({ env: { AI_VIDEO_DAILY_LIMIT: '10' } });
   try {
-    const r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: 'SSE 测试' } });
+    const r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: 'SSE 测试' } });
     const id = r.body.task.id;
     await sleep(30);
     const ctrl = new AbortController();
@@ -317,7 +323,7 @@ test('参考图片上传与图生视频：校验格式/归属，提交时携带 
     assert.equal(r.body.code, 'invalid_image');
 
     // 普通文生视频模型也可附带可选参考图片
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '镜头推进', duration: 5, resolution: '720p', image_id: imageId } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '镜头推进', duration: 5, resolution: '720p', image_id: imageId } });
     assert.equal(r.status, 201);
     assert.equal(r.body.task.hasImage, true);
 
@@ -377,7 +383,7 @@ test('图片生成支持参考图（垫图）并传给上游', async () => {
 test('额度配置变更对已有用户生效，失败任务不占每日额度', async () => {
   const ctx = await setup();
   try {
-    const r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '额度测试' } });
+    const r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '额度测试' } });
     assert.equal(r.status, 201);
     const id = r.body.task.id;
 
@@ -402,7 +408,7 @@ test('作品库清理：按视频/图片/失败筛选，删除成品文件，进
   const csrf = { 'x-requested-with': 'ai-video' };
   try {
     // 正常完成一个视频和一个图片任务，得到真实落盘文件
-    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '视频作品', duration: 5, resolution: '720p' } });
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v3', prompt: '视频作品', duration: 5, resolution: '720p' } });
     assert.equal(r.status, 201);
     const vDone = await waitTask(ctx, r.body.task.id);
     assert.equal(vDone.body.task.status, 'succeeded');
@@ -423,11 +429,11 @@ test('作品库清理：按视频/图片/失败筛选，删除成品文件，进
     // 直接插入失败任务与进行中任务
     const owner = ctx.mod.store.ensureUser('owner', { dailyLimit: 50, maxConcurrent: 10 });
     const base = { userId: owner.id, prompt: 'x', promptHash: 'h', promptLength: 1, duration: 5, resolution: '720p', now: ctx.clock.t };
-    const fv = ctx.mod.store.createTask({ ...base, model: 'kling-v1-6', kind: 'video' });
+    const fv = ctx.mod.store.createTask({ ...base, model: 'kling-v3', kind: 'video' });
     ctx.mod.store.updateTask(fv.id, { status: 'failed', error_code: 'unknown_error', error_message: '失败' });
     const fi = ctx.mod.store.createTask({ ...base, model: 'gpt-image-2', kind: 'image', resolution: '1024x1024' });
     ctx.mod.store.updateTask(fi.id, { status: 'failed', error_code: 'unknown_error', error_message: '失败' });
-    const active = ctx.mod.store.createTask({ ...base, model: 'kling-v1-6', kind: 'video' });
+    const active = ctx.mod.store.createTask({ ...base, model: 'kling-v3', kind: 'video' });
 
     // 非法过滤条件
     r = await req(ctx.base, 'DELETE', '/api/ai-video/tasks?status=processing', { headers: csrf });

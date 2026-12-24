@@ -9,10 +9,14 @@ const { extractTaskId, extractVideoUrl, extractImageData, extractCost, extractSt
 const { normalizeProfile } = require('../lib/ai-video/models');
 
 const config = loadModelConfig(path.join(__dirname, '..', 'config', 'ai-video-models.json'));
+// 模型配置按真实探测结果精简后，用固定夹具保留 requiresImage / 固定时长 / JSON 垫图等能力测试。
+const fixtureI2v = normalizeProfile({ id: 'i2v_720', kind: 'video', supportsImage: true, requiresImage: true, durations: [3, 5, 8, 10, 12, 15], resolutions: ['720p', '1080p'] }, config.defaults);
+const fixtureSora = normalizeProfile({ id: 'sora-test', kind: 'video', durations: [4, 8, 12], allowCustomDuration: false, resolutions: ['720p'] }, config.defaults);
+const fixtureImgJson = normalizeProfile({ id: 'img-json-test', kind: 'image', supportsImage: true, sizes: ['1024x1024'], defaultSize: '1024x1024' }, config.defaults);
 
 test('按模型 profile 校验参数，非法参数返回明确错误', () => {
   const models = mergeModels({ config, probeIds: null });
-  const kling = findProfile(models, 'kling-v1-6');
+  const kling = findProfile(models, 'kling-v3');
   assert.ok(kling);
   assert.deepEqual(validateTaskParams(kling, { prompt: ' 一只猫 ', duration: 5, resolution: '720p' }), { prompt: '一只猫', duration: 5, resolution: '720p' });
   assert.deepEqual(validateTaskParams(kling, { prompt: '默认参数' }), { prompt: '默认参数', duration: 5, resolution: '720p' });
@@ -27,11 +31,11 @@ test('按模型 profile 校验参数，非法参数返回明确错误', () => {
   assert.throws(() => validateTaskParams(kling, { prompt: 'x', duration: 5.5, resolution: '720p' }), /时长支持/);
   assert.throws(() => validateTaskParams(null, { prompt: 'x' }), /不支持的模型/);
   // 不同模型参数不一致：sora 只允许固定档位 4/8/12，不允许自定义 7 秒
-  const sora = findProfile(models, 'sora-2');
+  const sora = fixtureSora;
   assert.equal(validateTaskParams(sora, { prompt: 'x', duration: 12, resolution: '720p' }).duration, 12);
   assert.throws(() => validateTaskParams(sora, { prompt: 'x', duration: 7, resolution: '720p' }), /时长只支持 4、8、12 秒/);
   // 图生视频模型标记需要参考图片
-  const i2v = findProfile(models, 'i2v_720');
+  const i2v = fixtureI2v;
   assert.equal(i2v.supportsImage, true);
   assert.equal(i2v.requiresImage, true);
   // 普通文生视频模型也支持可选参考图
@@ -55,12 +59,12 @@ test('图片模型 profile：尺寸校验与公开字段', () => {
   assert.equal(pub.imageField, 'image');
   assert.equal(pub.imageEditMode, 'multipart');
   assert.deepEqual(pub.sizes, ['1024x1024', '1536x1024', '1024x1536']);
-  const seedream = findProfile(models, 'doubao-seedream-4-5-251128');
+  const seedream = fixtureImgJson;
   assert.equal(seedream.supportsImage, true);
   assert.equal(seedream.imageEditMode, 'json');
   // 显式关闭参考图的模型保持不支持
   assert.equal(normalizeProfile({ id: 'x-img', kind: 'image', supportsImage: false }, { supportsImage: true }).supportsImage, false);
-  const i2vPub = publicProfile(findProfile(models, 'i2v'));
+  const i2vPub = publicProfile(fixtureI2v);
   assert.equal(i2vPub.supportsImage, true);
   assert.equal(i2vPub.requiresImage, true);
   const klingPub = publicProfile(findProfile(models, 'kling-v3'));
@@ -71,20 +75,20 @@ test('图片模型 profile：尺寸校验与公开字段', () => {
 
 test('只暴露配置且探测到的视频模型，不混入中转站其他模型', () => {
   // 中转站返回了很多模型：只保留配置里启用的视频模型，未知模型（如 gpt-4o）不进入列表
-  const models = mergeModels({ config, probeIds: ['gpt-4o', 'kling-v1-6', 'sora-2', 'new-model-x', 'claude-sonnet', 'i2v', 'gpt-image-2'] });
-  assert.deepEqual(models.map(m => m.id), ['kling-v1-6', 'i2v', 'gpt-image-2', 'sora-2']);
+  const models = mergeModels({ config, probeIds: ['gpt-4o', 'kling-v3', 'wan3.0-video', 'new-model-x', 'claude-sonnet', 'viduq2', 'gpt-image-2'] });
+  assert.deepEqual(models.map(m => m.id), ['kling-v3', 'wan3.0-video', 'viduq2', 'gpt-image-2']);
   assert.equal(findProfile(models, 'new-model-x'), null);
   assert.equal(findProfile(models, 'gpt-4o'), null);
 
   // 配置里启用的模型如果中转站没有返回，也隐藏
-  const subset = mergeModels({ config, probeIds: ['kling-v1-6'] });
-  assert.deepEqual(subset.map(m => m.id), ['kling-v1-6']);
+  const subset = mergeModels({ config, probeIds: ['kling-v3'] });
+  assert.deepEqual(subset.map(m => m.id), ['kling-v3']);
 
   // enabled:false 的模型始终不出现
   const cfg2 = { defaults: config.defaults, models: new Map(config.models) };
-  cfg2.models.set('sora-2', { ...cfg2.models.get('sora-2'), enabled: false });
-  const m2 = mergeModels({ config: cfg2, probeIds: ['sora-2', 'kling-v1'] });
-  assert.deepEqual(m2.map(m => m.id), ['kling-v1']);
+  cfg2.models.set('wan3.0-video', { ...cfg2.models.get('wan3.0-video'), enabled: false });
+  const m2 = mergeModels({ config: cfg2, probeIds: ['wan3.0-video', 'kling-v3'] });
+  assert.deepEqual(m2.map(m => m.id), ['kling-v3']);
 
   // 探测失败时回退配置里启用的模型
   const m3 = mergeModels({ config, probeIds: null });

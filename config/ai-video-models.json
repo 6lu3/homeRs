@@ -35,153 +35,45 @@
   },
   "models": [
     {
-      "id": "kling-v1",
-      "family": "kling",
-      "label": "Kling v1",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2500
-    },
-    {
-      "id": "kling-v1-6",
-      "family": "kling",
-      "label": "Kling v1.6",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2500
-    },
-    {
-      "id": "kling-v2-master",
-      "family": "kling",
-      "label": "Kling v2 Master",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2500
-    },
-    {
-      "id": "kling-v2-1-master",
-      "family": "kling",
-      "label": "Kling v2.1 Master",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2500
-    },
-    {
-      "id": "kling-v2.1m",
-      "family": "kling",
-      "label": "Kling v2.1m",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2500
-    },
-    {
       "id": "kling-v2-5-turbo",
       "family": "kling",
       "label": "Kling v2.5 Turbo",
       "durations": [
-        3,
         5,
-        8,
-        10,
-        12,
-        15
+        10
       ],
       "resolutions": [
         "720p",
         "1080p"
       ],
-      "maxPromptLength": 2500
+      "maxPromptLength": 2500,
+      "defaultDuration": 5,
+      "allowCustomDuration": false,
+      "minDuration": 5,
+      "maxDuration": 10
     },
     {
       "id": "kling-v2-6",
       "family": "kling",
       "label": "Kling v2.6",
       "durations": [
-        3,
         5,
-        8,
-        10,
-        12,
-        15
+        10
       ],
       "resolutions": [
         "720p",
         "1080p"
       ],
-      "maxPromptLength": 2500
+      "maxPromptLength": 2500,
+      "defaultDuration": 5,
+      "allowCustomDuration": false,
+      "minDuration": 5,
+      "maxDuration": 10
     },
     {
       "id": "kling-v3",
       "family": "kling",
       "label": "Kling v3",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2500
-    },
-    {
-      "id": "kling-video-v4",
-      "family": "kling",
-      "label": "Kling Video v4",
       "durations": [
         3,
         5,
@@ -214,145 +106,6 @@
         "1080p"
       ],
       "defaultResolution": "720p",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "wan3_480",
-      "family": "wan",
-      "label": "万相 3.0 480P",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "480p"
-      ],
-      "defaultResolution": "480p",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "wan3_720",
-      "family": "wan",
-      "label": "万相 3.0 720P",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p"
-      ],
-      "defaultResolution": "720p",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "wan3_1080",
-      "family": "wan",
-      "label": "万相 3.0 1080P",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "1080p"
-      ],
-      "defaultResolution": "1080p",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "Doubao-Seedance-2.0",
-      "family": "seedance",
-      "label": "Seedance 2.0",
-      "durations": [
-        4,
-        5,
-        8,
-        10,
-        12
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "Doubao-Seedance-2.0-fast",
-      "family": "seedance",
-      "label": "Seedance 2.0 Fast",
-      "durations": [
-        4,
-        5,
-        8,
-        10,
-        12
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "Doubao-Seedance-2.0-mini",
-      "family": "seedance",
-      "label": "Seedance 2.0 Mini",
-      "durations": [
-        4,
-        5,
-        8,
-        10,
-        12
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "Doubao-Seedance-2.5",
-      "family": "seedance",
-      "label": "Seedance 2.5",
-      "durations": [
-        4,
-        5,
-        8,
-        10,
-        12
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "Doubao-Seedance-2.5-flash",
-      "family": "seedance",
-      "label": "Seedance 2.5 Flash",
-      "durations": [
-        4,
-        5,
-        8,
-        10,
-        12
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
       "maxPromptLength": 2000
     },
     {
@@ -404,206 +157,6 @@
       "maxPromptLength": 2000
     },
     {
-      "id": "t2v",
-      "family": "t2v",
-      "label": "通用文生视频",
-      "durations": [
-        3,
-        4,
-        5,
-        6,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "t2v_480",
-      "family": "t2v",
-      "label": "通用文生视频 480P",
-      "durations": [
-        3,
-        4,
-        5,
-        6,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "480p"
-      ],
-      "defaultResolution": "480p",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "t2v_720",
-      "family": "t2v",
-      "label": "通用文生视频 720P",
-      "durations": [
-        3,
-        4,
-        5,
-        6,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p"
-      ],
-      "defaultResolution": "720p",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "t2v_1080",
-      "family": "t2v",
-      "label": "通用文生视频 1080P",
-      "durations": [
-        3,
-        4,
-        5,
-        6,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "1080p"
-      ],
-      "defaultResolution": "1080p",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "t2v_4k",
-      "family": "t2v",
-      "label": "通用文生视频 4K",
-      "durations": [
-        3,
-        4,
-        5,
-        6,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "4k"
-      ],
-      "defaultResolution": "4k",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "i2v",
-      "family": "i2v",
-      "label": "通用图生视频",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "supportsImage": true,
-      "requiresImage": true,
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "i2v_480",
-      "family": "i2v",
-      "label": "通用图生视频 480P",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "480p"
-      ],
-      "defaultResolution": "480p",
-      "supportsImage": true,
-      "requiresImage": true,
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "i2v_720",
-      "family": "i2v",
-      "label": "通用图生视频 720P",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "720p"
-      ],
-      "defaultResolution": "720p",
-      "supportsImage": true,
-      "requiresImage": true,
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "i2v_1080",
-      "family": "i2v",
-      "label": "通用图生视频 1080P",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "1080p"
-      ],
-      "defaultResolution": "1080p",
-      "supportsImage": true,
-      "requiresImage": true,
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "i2v_4k",
-      "family": "i2v",
-      "label": "通用图生视频 4K",
-      "durations": [
-        3,
-        5,
-        8,
-        10,
-        12,
-        15
-      ],
-      "resolutions": [
-        "4k"
-      ],
-      "defaultResolution": "4k",
-      "supportsImage": true,
-      "requiresImage": true,
-      "maxPromptLength": 2000
-    },
-    {
       "id": "gpt-image-2",
       "kind": "image",
       "family": "gpt-image",
@@ -644,120 +197,6 @@
       "defaultSize": "1024x1024",
       "maxPromptLength": 2000,
       "imageEditMode": "multipart"
-    },
-    {
-      "id": "doubao-seedream-4-0-250828",
-      "kind": "image",
-      "family": "seedream",
-      "label": "Seedream 4.0",
-      "sizes": [
-        "1024x1024",
-        "1280x720",
-        "720x1280"
-      ],
-      "defaultSize": "1024x1024",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "doubao-seedream-4-5-251128",
-      "kind": "image",
-      "family": "seedream",
-      "label": "Seedream 4.5",
-      "sizes": [
-        "1024x1024",
-        "1280x720",
-        "720x1280"
-      ],
-      "defaultSize": "1024x1024",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "doubao-seedream-5-0-260128",
-      "kind": "image",
-      "family": "seedream",
-      "label": "Seedream 5.0",
-      "sizes": [
-        "1024x1024",
-        "1280x720",
-        "720x1280"
-      ],
-      "defaultSize": "1024x1024",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "gemini-3.1-flash-image-preview-t",
-      "kind": "image",
-      "family": "gemini-image",
-      "label": "Gemini 3.1 Flash Image",
-      "sizes": [
-        "1024x1024",
-        "1280x720",
-        "720x1280"
-      ],
-      "defaultSize": "1024x1024",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "gemini-3-pro-image-preview-t",
-      "kind": "image",
-      "family": "gemini-image",
-      "label": "Gemini 3 Pro Image",
-      "sizes": [
-        "1024x1024",
-        "1280x720",
-        "720x1280"
-      ],
-      "defaultSize": "1024x1024",
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "sora-2",
-      "family": "sora",
-      "label": "Sora 2",
-      "durations": [
-        4,
-        8,
-        12
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "defaultDuration": 8,
-      "allowCustomDuration": false,
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "sora-2-pro",
-      "family": "sora",
-      "label": "Sora 2 Pro",
-      "durations": [
-        4,
-        8,
-        12
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "defaultDuration": 8,
-      "allowCustomDuration": false,
-      "maxPromptLength": 2000
-    },
-    {
-      "id": "veo3.1",
-      "family": "veo",
-      "label": "Veo 3.1",
-      "durations": [
-        5,
-        8
-      ],
-      "resolutions": [
-        "720p",
-        "1080p"
-      ],
-      "allowCustomDuration": false,
-      "maxPromptLength": 2000
     }
   ]
 }

@@ -91,7 +91,7 @@
    - 合成/存储失败不自动重试（FFmpeg 配置问题重试无意义），失败原因写入任务。
 
 10. **按模型参数 profile**
-    - `config/ai-video-models.json` 维护每个模型的 `kind`（video / image）、`durations/resolutions/defaultDuration/defaultResolution/allowCustomDuration/minDuration/maxDuration`、`sizes/defaultSize`、`supportsImage/requiresImage/imageField`、`maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。当前配置了 Kling、万相（`wan3.0-video`/`wan3_480`/`wan3_720`/`wan3_1080`）、Doubao Seedance、Vidu、通用 `t2v`、图生视频 `i2v*`、图片模型（GPT Image / Seedream / Gemini Image）以及 Sora/Veo 候选。
+    - `config/ai-video-models.json` 维护每个模型的 `kind`（video / image）、`durations/resolutions/defaultDuration/defaultResolution/allowCustomDuration/minDuration/maxDuration`、`sizes/defaultSize`、`supportsImage/requiresImage/imageField`、`maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。当前配置只保留经真实探测可用的模型：视频 `kling-v2-5-turbo`、`kling-v2-6`、`kling-v3`、`wan3.0-video`、`viduq2`、`viduq3-pro`、`viduq3-turbo`，图片 `gpt-image-2`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`；其中 Kling v2.5 / v2.6 只支持 5/10 秒固定档位（`allowCustomDuration:false`）。中转站模型列表会变化，可用 `scripts/ai-video-model-probe.js` 重新探测后调整配置。
     - 提交前按 profile 校验，非法参数返回 400 与明确中文提示；视频支持预设档位与自定义整数时长（默认 2~30 秒，Sora/Veo 等固定档位模型可通过 `allowCustomDuration:false` 关闭），图片校验 `size`。
     - 启动后调用 `GET /v1/models` 探测实际模型：只暴露 **配置文件里声明且启用、并且中转站实际返回** 的模型（不会把中转站的文字等其他模型带进列表）；配置里 `enabled:false` 可禁用；探测失败回退配置文件里启用的模型。缓存 5 分钟。需要新增模型时在 `config/ai-video-models.json` 中增加一项。
     - **TODO/适配点**：`lib/ai-video/backend.js` 的 `buildSubmitBody` 中 Kling/Sora/Veo/万相/Seedance/Vidu 字段名（如 Sora 可能用 `seconds`/`size`）以及图生视频图片字段名（由 `imageField` 控制，默认 `image`）标注了 TODO；图片接口路径与同步/异步返回格式同样标注 TODO，真实联调后按中转站实际响应修改，不改业务层。
@@ -248,7 +248,7 @@ location /api/ai-video/ {
 
 ```html
 <script src="/ai-video/ai-video-widget.js"></script>
-<ai-video-studio api-base="/api/ai-video" history-limit="60" default-model="kling-v1-6"></ai-video-studio>
+<ai-video-studio api-base="/api/ai-video" history-limit="60" default-model="kling-v3"></ai-video-studio>
 ```
 
 - 组件使用 Shadow DOM，内部样式不会污染全局；同时读取宿主 CSS 变量（`--primary`、`--card`、`--border`、`--muted` 等）并带默认值。
@@ -297,7 +297,7 @@ curl -b cookies.txt http://localhost:3000/api/ai-video/models
 
 # 3) 创建任务
 curl -b cookies.txt -H 'Content-Type: application/json' -H 'X-Requested-With: ai-video' \
-  -d '{"model":"kling-v1-6","prompt":"一只橘猫在海边看日落","duration":5,"resolution":"720p"}' \
+  -d '{"model":"kling-v3","prompt":"一只橘猫在海边看日落","duration":5,"resolution":"720p"}' \
   http://localhost:3000/api/ai-video/tasks
 
 # 4) 查询任务（把 <id> 换成上一步返回的 task.id）
@@ -338,7 +338,7 @@ INVENTORY_PASSWORD='你的登录密码' AI_VIDEO_ACCEPT_BASE='http://你的站�
   node scripts/ai-video-real-acceptance.js
 ```
 
-脚本会：登录 → 检查 `/health` 与模型列表 → 创建 `kling-v1-6` 5 秒 720p 任务 → 轮询到成功 → 下载签名 URL 成品 → 用 `ffprobe` 检查 metadata 中的 `ai_generated`/“AI 生成”标识（若安装）。预期输出“验收通过”。
+脚本会：登录 → 检查 `/health` 与模型列表 → 创建 `kling-v3` 5 秒 720p 任务 → 轮询到成功 → 下载签名 URL 成品 → 用 `ffprobe` 检查 metadata 中的 `ai_generated`/“AI 生成”标识（若安装）。预期输出“验收通过”。
 
 ### 模型可用性探测
 

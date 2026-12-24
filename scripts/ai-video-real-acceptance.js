@@ -5,7 +5,7 @@
 //   INVENTORY_PASSWORD=你的登录密码 AI_VIDEO_ACCEPT_BASE=http://127.0.0.1:3000 \
 //   node scripts/ai-video-real-acceptance.js
 // 可选环境变量：
-//   AI_VIDEO_ACCEPT_MODEL=kling-v1-6  AI_VIDEO_ACCEPT_PROMPT=...  AI_VIDEO_ACCEPT_TIMEOUT_MS=900000
+//   AI_VIDEO_ACCEPT_MODEL=kling-v3  AI_VIDEO_ACCEPT_PROMPT=...  AI_VIDEO_ACCEPT_TIMEOUT_MS=900000
 //   AI_VIDEO_ACCEPT_OUT=ai-video-acceptance.mp4
 // 脚本只和本站后端通信，不接触中转站 Key。
 const fs = require('node:fs');
@@ -14,7 +14,7 @@ const { spawnSync } = require('node:child_process');
 
 const BASE = (process.env.AI_VIDEO_ACCEPT_BASE || 'http://127.0.0.1:3000').replace(/\/+$/, '');
 const PASSWORD = process.env.INVENTORY_PASSWORD || '';
-const MODEL = process.env.AI_VIDEO_ACCEPT_MODEL || 'kling-v1-6';
+const MODEL = process.env.AI_VIDEO_ACCEPT_MODEL || 'kling-v3';
 const PROMPT = process.env.AI_VIDEO_ACCEPT_PROMPT || '一只橘猫在海边看日落，电影感镜头，暖色调';
 const TIMEOUT_MS = Number(process.env.AI_VIDEO_ACCEPT_TIMEOUT_MS || 15 * 60 * 1000);
 const OUT = process.env.AI_VIDEO_ACCEPT_OUT || path.join(process.cwd(), 'ai-video-acceptance.mp4');

@@ -50,7 +50,7 @@
       if (t) parts.push(`更新于 ${t} · 北京时间`);
     }
     if (v.state === 'empty') parts.push('本期暂无符合条件的热点');
-    if (v.state === 'partial') parts.push('部分来源暂不可用');
+    if (v.state === 'partial' || (Array.isArray(v.unavailableSources) && v.unavailableSources.length)) parts.push('部分来源暂不可用');
     if (v.failure) parts.push('本次更新失败');
     if (Array.isArray(v.skippedSources) && v.skippedSources.length) {
       parts.push(`未接入：${v.skippedSources.map(labelFor).join('、')}`);

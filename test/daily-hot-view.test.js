@@ -49,6 +49,9 @@ test('statusText 覆盖各状态组合', () => {
   assert.equal(statusText(okView()), '更新于 12月11日 08:00 · 北京时间');
   assert.equal(statusText(okView({ state: 'partial' })), '更新于 12月11日 08:00 · 北京时间 · 部分来源暂不可用');
   assert.equal(statusText(okView({ state: 'empty' })), '更新于 12月11日 08:00 · 北京时间 · 本期暂无符合条件的热点');
+  assert.equal(statusText(okView({ state: 'empty', unavailableSources: ['digg'] })),
+    '更新于 12月11日 08:00 · 北京时间 · 本期暂无符合条件的热点 · 部分来源暂不可用');
+  assert.equal(statusText(okView({ unavailableSources: ['digg'] })), '更新于 12月11日 08:00 · 北京时间 · 部分来源暂不可用');
   assert.equal(statusText(okView({ failure: true })), '更新于 12月11日 08:00 · 北京时间 · 本次更新失败');
   assert.equal(statusText(okView({ state: 'partial', failure: true, skippedSources: ['x', 'digg'] })),
     '更新于 12月11日 08:00 · 北京时间 · 部分来源暂不可用 · 本次更新失败 · 未接入：X、Digg');

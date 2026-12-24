@@ -75,7 +75,16 @@ test('toSnapshot 计算状态', () => {
 
   const noResults = baseRaw();
   noResults.results = [];
-  assert.equal(toSnapshot(noResults, { board: 'ai', now }).status, 'empty');
+  const partialEmpty = toSnapshot(noResults, { board: 'ai', now });
+  assert.equal(partialEmpty.status, 'empty');
+  assert.deepEqual(partialEmpty.unavailableSources, ['digg']);
+
+  const allDown = baseRaw();
+  allDown.results = [];
+  allDown.source_status = { reddit: { state: 'unreachable' }, hackernews: { state: 'timeout' }, x: { state: 'skipped-unconfigured' } };
+  assert.throws(() => toSnapshot(allDown, { board: 'ai', now }), /来源/);
+
+  assert.throws(() => toSnapshot({ ...baseRaw(), outcome: 'error', results: [] }, { board: 'ai', now }), /状态/);
 
   const long = baseRaw();
   long.results = [{ topic: '题'.repeat(250), why_spiking: '因'.repeat(500), sources: ['reddit'], evidence_urls: ['https://example.com/x'] }];

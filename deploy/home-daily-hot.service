@@ -1,0 +1,20 @@
+[Unit]
+Description=家庭物资清点表 每日热点采集
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/home-inventory
+Environment="INVENTORY_DATA=/opt/home-inventory/data"
+Environment="LAST30DAYS_PYTHON=python3"
+Environment="LAST30DAYS_SKILL_DIR=/opt/last30days-skill"
+ExecStart=/usr/local/bin/node --no-warnings scripts/daily-hot-collect.js
+TimeoutStartSec=900s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=home-daily-hot
+
+[Install]
+WantedBy=multi-user.target

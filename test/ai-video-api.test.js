@@ -5,6 +5,35 @@ const http = require('node:http');
 const path = require('node:path');
 const { createAiVideoModule } = require('../lib/ai-video');
 const { makeTempDir, openDb, makeFakeFfmpeg, videoResponse } = require('./helpers/ai-video');
+const { crc32 } = require('../lib/ai-video/ffmpeg');
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+  const tb = Buffer.from(type, 'ascii');
+  const cb = Buffer.alloc(4); cb.writeUInt32BE(crc32(Buffer.concat([tb, data])), 0);
+  return Buffer.concat([len, tb, data, cb]);
+}
+function makePng() {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+  return Buffer.concat([sig, pngChunk('IHDR', ihdr), pngChunk('IEND', Buffer.alloc(0))]);
+}
+async function waitTask(ctx, id) {
+  for (let i = 0; i < 100; i++) {
+    const r = await req(ctx.base, 'GET', `/api/ai-video/tasks/${id}`);
+    if (['succeeded', 'failed'].includes(r.body.task.status)) return r;
+    await sleep(25);
+    if (i % 4 === 3) ctx.advance(1000);
+    await ctx.mod.worker.tick();
+  }
+  return req(ctx.base, 'GET', `/api/ai-video/tasks/${id}`);
+}
+async function uploadRaw(base, buf, { cookie = 'inv_session=ok', contentType = 'image/png', csrf = 'ai-video' } = {}) {
+  const headers = { cookie, 'content-type': contentType };
+  if (csrf) headers['x-requested-with'] = csrf;
+  const res = await fetch(base + '/api/ai-video/uploads', { method: 'POST', headers, body: buf });
+  return { status: res.status, body: await res.json() };
+}
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -85,17 +114,28 @@ test('模型列表、非法参数明确报错', async () => {
     assert.equal(r.status, 200);
     const kling = r.body.models.find(m => m.id === 'kling-v1-6');
     assert.ok(kling);
-    assert.deepEqual(kling.durations, [5, 10]);
+    assert.deepEqual(kling.durations, [3, 5, 8, 10, 12, 15]);
     assert.deepEqual(kling.resolutions, ['720p', '1080p']);
+    assert.equal(kling.allowCustomDuration, true);
+    const imageModel = r.body.models.find(m => m.id === 'gpt-image-2');
+    assert.ok(imageModel);
+    assert.equal(imageModel.kind, 'image');
+    assert.deepEqual(imageModel.sizes, ['1024x1024', '1536x1024', '1024x1536']);
+    const i2vModel = r.body.models.find(m => m.id === 'i2v_720');
+    assert.equal(i2vModel.supportsImage, true);
+    assert.equal(i2vModel.requiresImage, true);
 
     r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '', duration: 5, resolution: '720p' } });
     assert.equal(r.status, 400);
     assert.equal(r.body.code, 'invalid_params');
     assert.match(r.body.error, /prompt 不能为空/);
 
-    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: 'x', duration: 7, resolution: '720p' } });
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: 'x', duration: 31, resolution: '720p' } });
     assert.equal(r.status, 400);
-    assert.match(r.body.error, /时长只支持/);
+    assert.match(r.body.error, /时长支持/);
+
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: 'x', duration: 7, resolution: '720p' } });
+    assert.equal(r.status, 201);
 
     r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: 'x', duration: 5, resolution: '4k' } });
     assert.equal(r.status, 400);
@@ -202,5 +242,99 @@ test('SSE 推送初始任务状态', async () => {
     assert.match(text, /event: task/);
     assert.ok(text.includes(id));
     ctrl.abort();
+  } finally { ctx.server.close(); }
+});
+
+test('图片生成：同步返回 → 水印与 PNG 隐式标识 → 图片下载', async () => {
+  const ctx = await setup();
+  try {
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'gpt-image-2', prompt: '一只赛博猫', size: '1536x1024' } });
+    assert.equal(r.status, 201);
+    const id = r.body.task.id;
+    assert.equal(r.body.task.kind, 'image');
+    assert.equal(r.body.task.resolution, '1536x1024');
+    r = await waitTask(ctx, id);
+    assert.equal(r.status, 200);
+    const task = r.body.task;
+    assert.equal(task.status, 'succeeded');
+    assert.equal(task.kind, 'image');
+    assert.equal(task.ext, 'png');
+    assert.ok(task.previewUrl);
+
+    const args = ctx.ffmpeg.readArgs();
+    assert.ok(args.some(a => a.includes('drawtext')));
+    assert.ok(args.includes('png'));
+
+    let dl = await fetch(ctx.base + task.previewUrl, { headers: { cookie: 'inv_session=ok' } });
+    assert.equal(dl.status, 200);
+    assert.equal(dl.headers.get('content-type'), 'image/png');
+    assert.match(dl.headers.get('content-disposition'), /inline; filename="ai-image-/);
+    const bytes = Buffer.from(await dl.arrayBuffer());
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.ok(bytes.includes(Buffer.from('AI-Generated')));
+    assert.ok(bytes.includes(Buffer.from('AI-Watermark')));
+    assert.ok(bytes.includes(Buffer.from('AI 生成', 'utf8')));
+
+    dl = await fetch(ctx.base + task.downloadUrl, { headers: { cookie: 'inv_session=ok' } });
+    assert.equal(dl.status, 200);
+    assert.match(dl.headers.get('content-disposition'), /^attachment; filename="ai-image-/);
+
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'gpt-image-2', prompt: 'x', size: '999x999' } });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /图片尺寸只支持/);
+  } finally { ctx.server.close(); }
+});
+
+test('参考图片上传与图生视频：校验格式/归属，提交时携带 data URL', async () => {
+  const ctx = await setup();
+  try {
+    // 非法图片内容被拒绝
+    let up = await uploadRaw(ctx.base, Buffer.from('not an image at all'), { contentType: 'image/png' });
+    assert.equal(up.status, 400);
+    assert.equal(up.body.code, 'invalid_image');
+    // 不支持的 Content-Type
+    up = await uploadRaw(ctx.base, makePng(), { contentType: 'text/plain' });
+    assert.equal(up.status, 415);
+    // 缺少 CSRF 头
+    up = await uploadRaw(ctx.base, makePng(), { csrf: '' });
+    assert.equal(up.status, 403);
+
+    up = await uploadRaw(ctx.base, makePng());
+    assert.equal(up.status, 201);
+    const imageId = up.body.upload.id;
+    assert.equal(up.body.upload.mime, 'image/png');
+    assert.equal(up.body.upload.ext, 'png');
+
+    // 图生视频模型必须带参考图片
+    let r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'i2v_720', prompt: '镜头推进', duration: 5, resolution: '720p' } });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /需要先上传/);
+
+    // 其他用户不能使用这张图片
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { cookie: 'inv_session=ok2', body: { model: 'i2v_720', prompt: '镜头推进', image_id: imageId } });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.code, 'invalid_image');
+
+    // 普通文生视频模型不接受参考图片
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'kling-v1-6', prompt: '镜头推进', image_id: imageId } });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /不支持导入参考图片/);
+
+    // 正常图生视频任务
+    r = await req(ctx.base, 'POST', '/api/ai-video/tasks', { body: { model: 'i2v_720', prompt: '镜头推进', duration: 5, resolution: '720p', image_id: imageId } });
+    assert.equal(r.status, 201);
+    const id = r.body.task.id;
+    assert.equal(r.body.task.hasImage, true);
+    r = await waitTask(ctx, id);
+    assert.equal(r.body.task.status, 'succeeded');
+
+    // 提交给上游的请求里带了参考图片 data URL
+    let seen = null;
+    for (const t of ctx.mod.backends.mock.state.tasks.values()) {
+      if (t.request && typeof t.request.imageDataUrl === 'string') seen = t.request;
+    }
+    assert.ok(seen);
+    assert.equal(seen.imageDataUrl.startsWith('data:image/png;base64,'), true);
+    assert.equal(seen.imageDataUrl, `data:image/png;base64,${makePng().toString('base64')}`);
   } finally { ctx.server.close(); }
 });

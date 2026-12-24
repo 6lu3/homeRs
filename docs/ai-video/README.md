@@ -1,8 +1,14 @@
 # AI 视频生成模块
 
-在现有个人网站（零依赖 Node.js + 内置 SQLite + Cookie 会话 + systemd）中新增 AI 视频生成能力：登录用户提交 prompt / 模型 / 时长 / 分辨率，后端通过第三方中转站创建异步任务、轮询状态、下载视频、FFmpeg 合成并写入显式水印与隐式 metadata、落盘到本地对象存储，最后返回需要登录 + 签名才能访问的 URL。前端提供原生 Web Component（Shadow DOM 样式隔离）与独立页面 `/ai-video.html`。
+在现有个人网站（零依赖 Node.js + 内置 SQLite + Cookie 会话 + systemd）中新增 AI 创作能力，支持三种模式：
 
-> 中转站：`https://token.sanlingsk.com`，创建 `POST /v1/video/generations`，查询 `GET /v1/video/generations/{task_id}`，鉴权 `Authorization: Bearer <API_KEY>`，模型探测 `GET /v1/models`。API Key 只存在服务端环境变量，不进入前端、仓库、日志或浏览器请求。
+- **文生视频**：提交 prompt / 模型 / 时长（预设档位 + 自定义 2~30 秒整数）/ 分辨率，后端通过第三方中转站创建异步任务、轮询状态、下载视频、FFmpeg 合成并写入画面可见水印与文件 metadata 隐式标识、落盘到本地对象存储，最后返回需要登录 + 签名才能访问的 URL。
+- **图生视频**：先 `POST /api/ai-video/uploads` 上传参考图片（PNG / JPEG / WebP，后端按文件头识别真实类型、默认上限 10MB），再把 `image_id` 随任务提交；后端校验图片归属后以 data URL 传给上游。
+- **图片生成**：图片模型走 `/v1/images/generations`，同步返回 URL 或 base64；后端下载/解码后用 FFmpeg 叠加可见水印并写入 PNG 隐式标识（tEXt / iTXt 块），落盘为 `.png` 供签名预览与下载。
+
+前端提供原生 Web Component（Shadow DOM 样式隔离）与独立页面 `/ai-video.html`，首页以同级页内视图嵌入。
+
+> 中转站：`https://token.sanlingsk.com`，视频 `POST /v1/video/generations`、`GET /v1/video/generations/{task_id}`；图片 `POST /v1/images/generations`（及异步查询 `GET /v1/images/generations/{id}`，待联调确认）；鉴权 `Authorization: Bearer <API_KEY>`，模型探测 `GET /v1/models`。API Key 只存在服务端环境变量，不进入前端、仓库、日志或浏览器请求。
 
 ---
 
@@ -84,10 +90,10 @@
    - 合成/存储失败不自动重试（FFmpeg 配置问题重试无意义），失败原因写入任务。
 
 10. **按模型参数 profile**
-    - `config/ai-video-models.json` 维护每个模型的 `durations/resolutions/defaultDuration/defaultResolution/maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。当前按中转站实际返回配置了 Kling、万相（`wan3.0-video`/`wan3_480`/`wan3_720`/`wan3_1080`）、Doubao Seedance、Vidu、通用 `t2v` 以及 Sora/Veo 候选；需要首帧图片的 `i2v*` 因当前表单不支持图片上传而未列入。
-    - 提交前按 profile 校验，非法参数返回 400 与明确中文提示。
-    - 启动后调用 `GET /v1/models` 探测实际模型：只暴露 **配置文件里声明且启用、并且中转站实际返回** 的视频模型（不会把中转站的文字/图片等其他模型带进列表）；配置里 `enabled:false` 可禁用；探测失败回退配置文件里启用的模型。缓存 5 分钟。需要新增视频模型时在 `config/ai-video-models.json` 中增加一项。
-    - **TODO/适配点**：`lib/ai-video/backend.js` 的 `buildSubmitBody` 中 Kling/Sora/Veo 字段名（如 Sora 可能用 `seconds`/`size`）标注了 TODO；真实联调后按中转站实际响应修改，不改业务层。
+    - `config/ai-video-models.json` 维护每个模型的 `kind`（video / image）、`durations/resolutions/defaultDuration/defaultResolution/allowCustomDuration/minDuration/maxDuration`、`sizes/defaultSize`、`supportsImage/requiresImage/imageField`、`maxPromptLength/enabled`，启动时写入 `aiv_model_profiles`。当前配置了 Kling、万相（`wan3.0-video`/`wan3_480`/`wan3_720`/`wan3_1080`）、Doubao Seedance、Vidu、通用 `t2v`、图生视频 `i2v*`、图片模型（GPT Image / Seedream / Gemini Image）以及 Sora/Veo 候选。
+    - 提交前按 profile 校验，非法参数返回 400 与明确中文提示；视频支持预设档位与自定义整数时长（默认 2~30 秒，Sora/Veo 等固定档位模型可通过 `allowCustomDuration:false` 关闭），图片校验 `size`。
+    - 启动后调用 `GET /v1/models` 探测实际模型：只暴露 **配置文件里声明且启用、并且中转站实际返回** 的模型（不会把中转站的文字等其他模型带进列表）；配置里 `enabled:false` 可禁用；探测失败回退配置文件里启用的模型。缓存 5 分钟。需要新增模型时在 `config/ai-video-models.json` 中增加一项。
+    - **TODO/适配点**：`lib/ai-video/backend.js` 的 `buildSubmitBody` 中 Kling/Sora/Veo/万相/Seedance/Vidu 字段名（如 Sora 可能用 `seconds`/`size`）以及图生视频图片字段名（由 `imageField` 控制，默认 `image`）标注了 TODO；图片接口路径与同步/异步返回格式同样标注 TODO，真实联调后按中转站实际响应修改，不改业务层。
 
 11. **前后端通信：SSE + 轮询降级**
     - 默认 `GET /api/ai-video/tasks/{id}/events`（SSE，`X-Accel-Buffering: no`，15 秒心跳），断线/不支持 EventSource 时组件自动降级为 2 秒轮询。
@@ -245,7 +251,14 @@ location /api/ai-video/ {
 
 - 组件使用 Shadow DOM，内部样式不会污染全局；同时读取宿主 CSS 变量（`--primary`、`--card`、`--border`、`--muted` 等）并带默认值。
 - 组件只请求同域 `/api/ai-video/*`，带 Cookie，写请求带 `X-Requested-With: ai-video`。
-- 功能：模型选择（参数从后端动态获取）、prompt 输入、时长/分辨率联动、提交、SSE 进度（断线自动降级轮询）、结果预览与下载、错误提示与重试建议、历史任务列表。
+- 功能（重新设计后的工作台）：
+  - 三个模式标签页：**文生视频 / 图生视频 / 图片生成**，只展示后端返回且适配当前模式的模型（`kind`、`requiresImage`），没有可用模型的标签自动隐藏。
+  - 参考图片：点击 / 拖拽 / 粘贴截图上传，客户端预校验类型与 10MB 上限，上传中与已就绪状态清晰反馈，支持预览与移除；可选参考图模型（`supportsImage && !requiresImage`）在文生视频里显示为可选，图生视频模型为必填。
+  - 提示词：字数计数（超限变红）、按模式切换的灵感示例一键填充、`Ctrl / ⌘ + Enter` 快速提交。
+  - 参数：视频为时长胶囊（预设 + 允许时显示“自定义”整数输入）与分辨率；图片为尺寸胶囊；随模型动态联动。
+  - 结果区：排队/生成/完成状态、进度条与骨架屏、视频 `<video>` 或图片 `<img>` 预览、下载（含 AI 标识）、复用参数、失败原因与重试建议/重新提交。
+  - 历史任务：类型标识（视频/图片）、状态、模型、参数、时间，点击查看；移动端单列布局。
+  - SSE 进度（断线自动降级 2 秒轮询）。
 - 事件：`ai-video-task`（创建成功）、`ai-video-done`（任务终态），均为 `bubbles: true` 的 CustomEvent，便于宿主页面监听。
 - React/Vue 接入：在组件 `useEffect`/`onMounted` 中创建 `<ai-video-studio>` 元素并设置 `api-base` 属性即可；或直接放脚本标签 + 自定义元素，不需要打包。
 
@@ -259,11 +272,12 @@ location /api/ai-video/ {
 |---|---|---|
 | GET | `/api/ai-video/health` | 健康检查（公开）：`{ok, enabled, ready, backend, time}` |
 | GET | `/api/ai-video/models` | 可用模型与参数 profile |
-| POST | `/api/ai-video/tasks` | 创建任务 `{model, prompt, duration, resolution}` → 201 `{task}` |
+| POST | `/api/ai-video/uploads` | 上传参考图片（原始二进制 body，`Content-Type: image/png\|image/jpeg\|image/webp`，需 `X-Requested-With: ai-video`）→ 201 `{upload:{id,mime,ext,bytes}}`；按文件头识别真实类型，默认上限 10MB |
+| POST | `/api/ai-video/tasks` | 创建任务：视频 `{model, prompt, duration, resolution, image_id?}`；图片 `{model, prompt, size}` → 201 `{task}` |
 | GET | `/api/ai-video/tasks?limit=20&offset=0` | 历史任务列表 |
 | GET | `/api/ai-video/tasks/{id}` | 查询任务 |
 | GET | `/api/ai-video/tasks/{id}/events` | SSE 进度推送（`event: task`，15 秒心跳） |
-| GET | `/api/ai-video/files/{id}?exp=&sig=[&download=1]` | 签名下载/预览视频（需登录 + 任务归属 + 签名） |
+| GET | `/api/ai-video/files/{id}?exp=&sig=[&download=1]` | 签名下载/预览视频（`video/mp4`）或图片（`image/png`）（需登录 + 任务归属 + 签名） |
 
 错误响应统一 `{error, code}`；常见状态码：`400 invalid_params`、`401 unauthorized`、`403 csrf_failed/csrf_origin/invalid_signature`、`404 not_found`、`429 quota_exceeded/concurrency_exceeded`、`503 not_configured`。
 
@@ -365,8 +379,8 @@ INVENTORY_PASSWORD='你的登录密码' AI_VIDEO_ACCEPT_BASE='http://你的站�
 
 ## 10. 已知 TODO / 适配点
 
-1. `lib/ai-video/backend.js` `buildSubmitBody`：Kling/Sora/Veo 的真实字段名（如 Sora 的 `seconds`/`size`、Kling 的 `mode`/`aspect_ratio`）需真实联调确认；目前发送 `model/prompt/duration/resolution`，Kling 额外发送 `mode: 'std'`（占位，联调后确认）。
-2. `config/ai-video-models.json` 中每个模型的时长/分辨率是保守初始值，需按 `GET /v1/models` 与实际响应调整；模型列表只包含该文件中启用的模型，增删视频模型请改这个文件。
+1. `lib/ai-video/backend.js` `buildSubmitBody`：Kling/Sora/Veo/万相/Seedance/Vidu 的真实字段名（如 Sora 的 `seconds`/`size`）需真实联调确认；目前发送 `model/prompt/duration/resolution`，图生视频额外发送 `image`（字段名由 profile 的 `imageField` 控制）。图片接口目前按 OpenAI 兼容的 `/v1/images/generations` 发送 `{model, prompt, size, n:1}` 并兼容同步 `url` / `b64_json` 返回；如中转站字段或路径不同，改 `backend.js` 中标注 TODO 的位置。
+2. `config/ai-video-models.json` 中每个模型的时长/分辨率/尺寸是保守初始值，需按 `GET /v1/models` 与实际响应调整；模型列表只包含该文件中启用的模型，增删视频/图片模型请改这个文件。图片尺寸（如 `1280x720`）也需按模型实际支持值校正。
 3. 若中转站返回 HTTP 200 但业务错误码不是 `0/200`，当前统一视为错误；若实际错误码结构不同，在 `TokenSanlingBackend.request` 调整。
 4. 本地存储备份需纳入现有备份策略；多实例部署前请换共享存储与外部队列。
 5. 提交超时视为结果未知、不自动重试，避免重复扣费；如中转站提供幂等键可改为安全重试。

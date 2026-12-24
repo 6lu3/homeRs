@@ -11,7 +11,37 @@ test('前端组件纯函数：状态文案、请求体、重试建议', () => {
   assert.deepEqual(widget.buildTaskPayload({ model: ' kling-v1-6 ', prompt: ' 一只猫 ', duration: '5', resolution: '720p' }), {
     model: 'kling-v1-6', prompt: '一只猫', duration: 5, resolution: '720p',
   });
+  assert.deepEqual(widget.buildTaskPayload({ kind: 'video', model: 'i2v_720', prompt: ' 动起来 ', duration: '8', resolution: '1080p', imageId: 'up-1' }), {
+    model: 'i2v_720', prompt: '动起来', duration: 8, resolution: '1080p', image_id: 'up-1',
+  });
+  assert.deepEqual(widget.buildTaskPayload({ kind: 'image', model: 'gpt-image-2', prompt: ' 赛博猫 ', size: '1536x1024' }), {
+    model: 'gpt-image-2', prompt: '赛博猫', size: '1536x1024',
+  });
+  // 模式分组：文生 / 图生视频 / 图片
+  const groups = widget.groupModelsByMode([
+    { id: 'kling-v3', kind: 'video', supportsImage: false, requiresImage: false },
+    { id: 'i2v', kind: 'video', supportsImage: true, requiresImage: true },
+    { id: 'gpt-image-2', kind: 'image' },
+    { id: 'kling-i2v-optional', kind: 'video', supportsImage: true, requiresImage: false },
+  ]);
+  assert.deepEqual(groups.text.map(m => m.id), ['kling-v3', 'kling-i2v-optional']);
+  assert.deepEqual(groups.image2video.map(m => m.id), ['i2v']);
+  assert.deepEqual(groups.image.map(m => m.id), ['gpt-image-2']);
+  assert.equal(widget.modeForProfile({ kind: 'image' }), 'image');
+  assert.equal(widget.modeForProfile({ kind: 'video', requiresImage: true }), 'image2video');
+  assert.equal(widget.modeForProfile({ kind: 'video' }), 'text');
+  // 上传校验
+  assert.equal(widget.validateUploadFile({ type: 'image/png', size: 1024 }), '');
+  assert.match(widget.validateUploadFile({ type: 'image/gif', size: 1024 }), /PNG/);
+  assert.match(widget.validateUploadFile({ type: 'image/png', size: 20 * 1024 * 1024 }), /10MB/);
+  assert.match(widget.validateUploadFile({ type: 'image/png', size: 0 }), /为空/);
+  // 图片任务判定
+  assert.equal(widget.isImageTask({ kind: 'image' }), true);
+  assert.equal(widget.isImageTask({ kind: 'video', ext: 'png' }), true);
+  assert.equal(widget.isImageTask({ kind: 'video', ext: 'mp4' }), false);
+  assert.match(widget.retrySuggestion({ status: 'failed', error: { code: 'invalid_image' } }), /重新上传/);
   assert.equal(widget.canRetry({ status: 'failed', error: { code: 'content_moderation', retryable: false } }), false);
+  assert.equal(widget.canRetry({ status: 'failed', error: { code: 'invalid_image' } }), false);
   assert.equal(widget.canRetry({ status: 'failed', error: { code: 'network_error', retryable: true } }), true);
   assert.equal(widget.canRetry({ status: 'processing' }), false);
   assert.match(widget.retrySuggestion({ status: 'failed', error: { code: 'content_moderation' } }), /修改描述/);
@@ -25,6 +55,14 @@ test('前端组件使用 Shadow DOM 隔离样式，并通过同域接口调用',
   assert.ok(src.includes("customElements.define('ai-video-studio'"));
   assert.ok(src.includes("headers['X-Requested-With'] = 'ai-video'"));
   assert.ok(src.includes("credentials: 'same-origin'"));
+  // 新模式与上传能力
+  assert.ok(src.includes("data-mode=\"image2video\""));
+  assert.ok(src.includes("data-mode=\"image\""));
+  assert.ok(src.includes("apiBase() + '/uploads'"));
+  assert.ok(src.includes('type="file"'));
+  assert.ok(src.includes("accept=\"image/png,image/jpeg,image/webp\""));
+  assert.ok(src.includes('drop'));
+  assert.ok(src.includes('paste'));
   // 不应出现中转站地址或密钥
   assert.equal(src.includes('token.sanlingsk.com'), false);
   assert.equal(/sk-[A-Za-z0-9]{8,}/.test(src), false);

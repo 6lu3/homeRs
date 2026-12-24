@@ -60,9 +60,22 @@ if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow 3000/tcp >/dev/null && echo "✔ 已在 ufw 放行 3000 端口"
 fi
 
+# 5. AI 视频依赖（FFmpeg、中文字体）与默认环境文件；失败不影响主程序，可设 SKIP_AI_VIDEO=1 跳过
+if [[ "${SKIP_AI_VIDEO:-0}" != "1" ]]; then
+  echo
+  echo "安装 AI 视频依赖（FFmpeg、中文字体）……"
+  if bash "$APP_DIR/deploy/ai-video-install.sh"; then
+    echo "✔ AI 视频依赖已安装"
+  else
+    echo "⚠ AI 视频依赖安装失败，主程序不受影响；可稍后运行 sudo bash $APP_DIR/deploy/ai-video-install.sh"
+  fi
+fi
+
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
 echo "完成！手机（同一 WiFi）访问：http://${IP:-<开发板IP>}:3000"
 echo "  初始密码 home1234，登录后请在「设置」中修改。"
+echo "  AI 配置无需命令行：登录后进入「设置」→「AI 设置」，添加中转站（地址 + API Key），"
+echo "  给各服务选择中转站并点「获取模型」选择模型，保存后立即生效。"
 echo "  查看日志：journalctl -u $SERVICE -f"
 echo "  更新代码：cd $APP_DIR && git pull && sudo systemctl restart $SERVICE"

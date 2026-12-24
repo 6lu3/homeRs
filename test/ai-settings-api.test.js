@@ -156,3 +156,60 @@ test('一键导入环境变量与旧配置：页面只看到中转站与 hasKey'
   assert.equal((await reqJson(base, 'GET', '/api/receipt/status', cookie)).body.enabled, true);
   assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.ready, true);
 });
+
+test('模型列表接口：登录保护、用已保存或页面填写的中转站拉取模型，且不回传密钥', async t => {
+  const { base, login } = await start(t);
+  const seen = [];
+  const relay = http.createServer((req, res) => {
+    seen.push({ url: req.url, auth: req.headers.authorization });
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'gpt-4o' }, { id: 'whisper-1' }, { id: 'gpt-4o' }] }));
+    } else if (req.url === '/unauth/v1/models') {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      res.end('{"error":"unauthorized"}');
+    } else {
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      res.end('not found');
+    }
+  });
+  relay.listen(0, '127.0.0.1');
+  await once(relay, 'listening');
+  t.after(() => new Promise(resolve => relay.close(resolve)));
+  const relayBase = 'http://127.0.0.1:' + relay.address().port;
+
+  const anon = await fetch(base + '/api/ai-config/models', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(anon.status, 401);
+  const cookie = await login();
+
+  // 页面里尚未保存的新中转站：直接带地址和 Key 获取
+  let r = await reqJson(base, 'POST', '/api/ai-config/models', cookie, { baseUrl: relayBase + '/v1', apiKey: 'sk-draft-secret' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.models.map(m => m.id), ['gpt-4o', 'whisper-1']);
+  assert.equal(JSON.stringify(r.body).includes('sk-draft-secret'), false);
+  assert.equal(seen.at(-1).url, '/v1/models');
+  assert.equal(seen.at(-1).auth, 'Bearer sk-draft-secret');
+
+  // 保存后只传 relayId，使用服务端保存的密钥
+  r = await reqJson(base, 'PUT', '/api/ai-config', cookie, {
+    relays: [{ id: 'local', name: '本地中转', baseUrl: relayBase + '/v1', apiKey: 'sk-saved-secret' }],
+    services: {},
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  r = await reqJson(base, 'POST', '/api/ai-config/models', cookie, { relayId: 'local' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(seen.at(-1).auth, 'Bearer sk-saved-secret');
+  assert.equal(JSON.stringify(r.body).includes('sk-saved-secret'), false);
+
+  // 上游鉴权失败：错误提示可读且不含密钥
+  r = await reqJson(base, 'POST', '/api/ai-config/models', cookie, { baseUrl: relayBase + '/unauth/v1', apiKey: 'sk-bad-secret' });
+  assert.equal(r.status, 502);
+  assert.match(r.body.error, /API Key/);
+  assert.equal(JSON.stringify(r.body).includes('sk-bad-secret'), false);
+
+  // 未保存且缺 Key / 非法地址
+  r = await reqJson(base, 'POST', '/api/ai-config/models', cookie, { relayId: 'missing' });
+  assert.equal(r.status, 400);
+  r = await reqJson(base, 'POST', '/api/ai-config/models', cookie, { baseUrl: 'ftp://x' });
+  assert.equal(r.status, 400);
+});

@@ -171,6 +171,15 @@ else
   exit 1
 fi
 
+# ==================== 安装 AI 视频依赖 ====================
+echo ""
+echo "[3/6] 安装 AI 视频依赖（FFmpeg、中文字体）..."
+if PORT="$APP_PORT" bash "$APP_DIR/deploy/ai-video-install.sh"; then
+  echo "✓ AI 视频依赖已安装（中转站与 Key 无需命令行配置，登录网页「设置 → AI 设置」填写即可）"
+else
+  echo "⚠ AI 视频依赖安装失败，其他功能不受影响；可稍后运行 sudo bash $APP_DIR/deploy/ai-video-install.sh"
+fi
+
 # ==================== 配置 Nginx ====================
 echo ""
 echo "[4/6] 配置 Nginx 反向代理..."
@@ -405,6 +414,9 @@ else
 fi
 echo ""
 echo "初始密码: $INIT_PASSWORD"
+echo ""
+echo "下一步（无需命令行）：打开网站登录 →「设置」→「AI 设置」"
+echo "  添加中转站（接口地址 + API Key），给各 AI 服务选择中转站，点「获取模型」选择模型后保存即可。"
 echo ""
 echo "常用命令:"
 echo "  查看应用日志: sudo journalctl -u home-inventory -f"

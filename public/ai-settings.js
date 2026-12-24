@@ -40,6 +40,7 @@ window.AiSettings = (() => {
   function create(container, { api, toast, onSaved } = {}) {
     let draft = null;
     let statuses = {};
+    let modelLists = {}; // 每个服务最近一次获取到的中转站模型列表 { [svc]: { items, loading, error } }
     let loading = false;
     let busy = false;
     let message = '';
@@ -140,7 +141,19 @@ window.AiSettings = (() => {
       let options = modes.map(m => `<option value="${m}"${selected === m ? ' selected' : ''}>${esc(MODE_TEXT[m])}</option>`).join('');
       options += draft.relays.map(r => `<option value="${esc(r.id)}"${selected === r.id ? ' selected' : ''}>使用中转站：${esc(r.name || r.baseUrl || '未命名')}</option>`).join('');
       const fields = [];
-      if (svc.hasModel) fields.push(`<label>模型<input data-svc="${svc.name}" data-field="model" value="${esc(s.model)}" placeholder="${esc(svc.modelHint || '')}" autocomplete="off" spellcheck="false"></label>`);
+      if (svc.hasModel) {
+        const ml = modelLists[svc.name] || {};
+        const loadingModels = !!ml.loading;
+        fields.push(`<div class="ai-model-row">
+          <label>模型<input data-svc="${svc.name}" data-field="model" value="${esc(s.model)}" placeholder="${esc(svc.modelHint || '')}" autocomplete="off" spellcheck="false"></label>
+          <button type="button" class="btn small" data-act="fetch-models" data-svc="${svc.name}"${loadingModels || busy ? ' disabled' : ''}>${loadingModels ? '获取中…' : '获取模型'}</button>
+        </div>`);
+        if (ml.error) fields.push(`<p class="ai-model-msg err">${esc(ml.error)}</p>`);
+        if (ml.items && ml.items.length) {
+          const opts = ml.items.map(m => `<option value="${esc(m.id)}"${s.model === m.id ? ' selected' : ''}>${esc(m.label && m.label !== m.id ? m.id + '（' + m.label + '）' : m.id)}</option>`).join('');
+          fields.push(`<div class="ai-model-pick"><select data-svc="${svc.name}" data-field="modelPick" aria-label="${esc(svc.label)}模型列表"><option value="">从列表选择（共 ${ml.items.length} 个）</option>${opts}</select><span class="muted ai-model-tip">列表包含中转站的全部模型，请按该服务支持的模型类型选择；也可以直接手动填写模型 ID。</span></div>`);
+        }
+      }
       if (svc.hasFormat) fields.push(`<label>接口格式<select data-svc="${svc.name}" data-field="format">${formatSelect(svc.name, s.format)}</select></label>`);
       const numbers = (svc.numbers || []).map(([field, label, placeholder]) => numberField(svc, field, label, placeholder));
       if (numbers.length) fields.push(`<div class="row">${numbers.join('')}</div>`);
@@ -163,10 +176,10 @@ window.AiSettings = (() => {
         return;
       }
       const html = [];
-      html.push('<p class="muted ai-intro">所有 AI 功能共用下面的中转站。配置保存在服务器的 data/ai-config.json，保存后立即生效；密钥只保存在服务器，不会显示在网页。环境变量仍可作为部署默认值；迁移服务器时可复制 data 目录，或用 node scripts/ai-config.js export --with-secrets 导出。AI 问答里单独导入的服务仍在问答页「管理服务」中维护。</p>');
+      html.push('<p class="muted ai-intro">所有 AI 功能共用下面的中转站。部署后无需修改配置文件或运行命令：在这里添加中转站、点「获取模型」选择模型并保存即可，立即生效；密钥只保存在服务器，不会显示在网页。环境变量仍可作为部署默认值；迁移服务器时可复制 data 目录，或用 node scripts/ai-config.js export --with-secrets 导出。AI 问答里单独导入的服务仍在问答页「管理服务」中维护。</p>');
       if (draft.error) html.push(`<p class="err">${esc(draft.error)}</p>`);
       html.push('<div class="ai-block"><h4>中转站</h4>');
-      if (!draft.relays.length) html.push('<p class="muted">还没有添加中转站。各服务可以继续沿用环境变量 / 旧配置，也可以添加中转站后在下面选择。</p>');
+      if (!draft.relays.length) html.push('<p class="muted">还没有添加中转站。点下方「添加中转站」，填入接口地址和 API Key 并保存，然后在下面给各 AI 服务选择它并获取模型即可；也可以继续沿用环境变量 / 旧配置。</p>');
       html.push(`<div class="ai-relays">${draft.relays.map(renderRelay).join('')}</div>`);
       html.push('<button type="button" class="btn small" data-act="add-relay">＋ 添加中转站</button></div>');
       html.push(`<div class="ai-block"><h4>AI 服务</h4>${SERVICES.map(renderService).join('')}</div>`);
@@ -182,6 +195,58 @@ window.AiSettings = (() => {
       return draft && draft.relays.find(r => r.id === id);
     }
 
+    // 该服务实际使用的中转站：周报选择「沿用小票识别」时取小票识别的中转站。
+    function effectiveRelay(svc) {
+      if (!draft) return null;
+      const s = draft.services[svc.name];
+      let relayId = s.relayId;
+      if (svc.name === 'report' && s.mode === 'inherit') {
+        const receipt = draft.services.receipt;
+        if (receipt.mode !== 'relay') return null;
+        relayId = receipt.relayId;
+      } else if (s.mode !== 'relay') return null;
+      return findRelay(relayId);
+    }
+
+    async function fetchModels(name) {
+      const svc = SERVICES.find(x => x.name === name);
+      if (!svc || !svc.hasModel || !draft) return;
+      const state = modelLists[name] || (modelLists[name] = { items: [], loading: false, error: '' });
+      if (state.loading) return;
+      const relay = effectiveRelay(svc);
+      if (!relay) {
+        state.items = [];
+        state.error = svc.name === 'report' && draft.services.report.mode === 'inherit'
+          ? '请先给小票识别选择中转站，再获取模型列表'
+          : '请先在上方选择要使用的中转站（没有中转站时先添加并填写地址和 API Key）';
+        render();
+        return;
+      }
+      if (!String(relay.baseUrl || '').trim()) {
+        state.items = [];
+        state.error = '请先填写该中转站的接口地址';
+        render();
+        return;
+      }
+      state.loading = true;
+      state.error = '';
+      state.items = [];
+      render();
+      try {
+        const res = await api('/api/ai-config/models', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ relayId: relay.id, baseUrl: relay.baseUrl, apiKey: relay.apiKey || '' }),
+        });
+        state.items = Array.isArray(res && res.models) ? res.models : [];
+        if (!state.items.length) state.error = '中转站没有返回可用模型，可以手动填写模型名称';
+      } catch (err) {
+        state.error = (err && err.message) || '获取模型列表失败';
+      }
+      state.loading = false;
+      render();
+    }
+
     function onInput(event) {
       const el = event.target;
       if (!draft || !el.matches || !el.matches('input, select, textarea')) return;
@@ -189,7 +254,11 @@ window.AiSettings = (() => {
         const relay = findRelay(el.dataset.relay);
         if (!relay) return;
         if (el.dataset.field === 'clearKey') relay.clearKey = el.checked;
-        else relay[el.dataset.field] = el.value;
+        else {
+          relay[el.dataset.field] = el.value;
+          // 中转站地址或密钥变了，之前获取的模型列表可能已过期。
+          if (el.dataset.field === 'baseUrl' || el.dataset.field === 'apiKey') modelLists = {};
+        }
       } else if (el.dataset.svc && el.dataset.field) {
         const svc = draft.services[el.dataset.svc];
         if (!svc) return;
@@ -197,8 +266,20 @@ window.AiSettings = (() => {
           const v = el.value;
           if (['env', 'off', 'inherit'].includes(v)) { svc.mode = v; svc.relayId = ''; }
           else { svc.mode = 'relay'; svc.relayId = v; }
+          delete modelLists[el.dataset.svc];
+          if (el.dataset.svc === 'receipt') delete modelLists.report;
+        } else if (el.dataset.field === 'modelPick') {
+          if (el.value) {
+            svc.model = el.value;
+            const input = container.querySelector(`input[data-svc="${el.dataset.svc}"][data-field="model"]`);
+            if (input) input.value = el.value;
+          }
         } else {
           svc[el.dataset.field] = el.value;
+          if (el.dataset.field === 'model') {
+            const pick = container.querySelector(`select[data-svc="${el.dataset.svc}"][data-field="modelPick"]`);
+            if (pick) pick.value = Array.from(pick.options).some(o => o.value === el.value) ? el.value : '';
+          }
         }
       }
     }
@@ -248,6 +329,7 @@ window.AiSettings = (() => {
       try {
         const view = await api('/api/ai-config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
         draft = createDraft(view);
+        modelLists = {};
         message = '已保存，立即生效。';
         if (typeof toast === 'function') toast('AI 设置已保存');
         if (typeof onSaved === 'function') onSaved();
@@ -266,6 +348,7 @@ window.AiSettings = (() => {
       try {
         const view = await api('/api/ai-config/import-env', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         draft = createDraft(view);
+        modelLists = {};
         message = '已从环境变量 / 旧配置导入并生效；如需调整请修改后再保存。';
         if (typeof toast === 'function') toast('已导入现有 AI 配置');
         if (typeof onSaved === 'function') onSaved();
@@ -288,11 +371,14 @@ window.AiSettings = (() => {
       } else if (act === 'delete-relay') {
         const id = button.dataset.relay;
         draft.relays = draft.relays.filter(r => r.id !== id);
+        modelLists = {};
         for (const svc of SERVICES) {
           const s = draft.services[svc.name];
           if (s.mode === 'relay' && s.relayId === id) { s.mode = 'env'; s.relayId = ''; }
         }
         render();
+      } else if (act === 'fetch-models') {
+        fetchModels(button.dataset.svc);
       } else if (act === 'save') {
         save();
       } else if (act === 'import-env') {
@@ -311,6 +397,7 @@ window.AiSettings = (() => {
       try {
         const view = await api('/api/ai-config', { cache: 'no-store' });
         draft = createDraft(view);
+        modelLists = {};
         message = '';
         error = false;
         await loadStatuses();

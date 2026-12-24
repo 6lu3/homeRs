@@ -29,6 +29,8 @@ test('AI 设置脚本：不渲染密钥值，覆盖全部服务与导入入口',
     "name: 'chat'", "name: 'video'", "name: 'receipt'", "name: 'asr'", "name: 'report'",
     '沿用环境变量 / 旧配置', '沿用小票识别的配置', '关闭（不使用）',
     'const esc =', 'esc(r.baseUrl)', 'esc(s.model)',
+    "'/api/ai-config/models'", 'data-act="fetch-models"', '获取模型', 'modelPick',
+    '从列表选择', '请先在上方选择要使用的中转站',
   ]) assert.equal(src.includes(marker), true, '缺少：' + marker);
   // 密钥输入框初始值必须为空，不能把服务器密钥写回页面
   assert.equal(/data-field="apiKey"[^>]*value="[^"]/.test(src), false);

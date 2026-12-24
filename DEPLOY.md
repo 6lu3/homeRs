@@ -100,7 +100,8 @@ sudo bash deploy/install.sh
 2. 创建 `data/` 目录并归属当前用户；
 3. 根据 `deploy/home-inventory.service` 模板生成 systemd 服务（自动填入用户名、目录、node 路径），设为开机自启并立即启动；
 4. 若启用了 ufw 防火墙，放行 3000 端口；
-5. 打印手机访问地址。
+5. 安装 AI 视频依赖（FFmpeg、中文字体）并生成 `/etc/home-inventory/ai-video.env`（地址与 Key 留空，不需要编辑；低配板子可设 `SKIP_AI_VIDEO=1` 跳过）；
+6. 打印手机访问地址。
 
 验证：
 
@@ -109,7 +110,7 @@ systemctl status home-inventory     # Active: active (running)
 curl -s http://localhost:3000/api/me   # 返回 {"authed":false}
 ```
 
-手机连同一 WiFi，浏览器打开 `http://<开发板IP>:3000`，初始密码 `home1234`，**登录后立刻在「设置」里改掉**。
+手机连同一 WiFi，浏览器打开 `http://<开发板IP>:3000`，初始密码 `home1234`，**登录后立刻在「设置」里改掉**。AI 功能无需命令行配置：登录后在「设置 → AI 设置」添加中转站（接口地址 + API Key），给各服务选择中转站并点「获取模型」选择模型，保存即可生效。
 iPhone 用 Safari、Android 用 Chrome 打开后选「添加到主屏幕」，之后像 App 一样全屏使用。
 
 ### 手工安装（不想用脚本时）

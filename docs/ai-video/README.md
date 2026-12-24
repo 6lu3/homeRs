@@ -183,7 +183,7 @@ docs/ai-video/README.md               # 本文档
 ```bash
 # 1) 生成测试环境变量（不要提交真实 Key）
 cp .env.example .env
-# 编辑 .env：AI_VIDEO_BACKEND=mock 可本地不烧钱演示；真实使用填 AI_VIDEO_API_KEY
+# 编辑 .env：AI_VIDEO_BACKEND=mock 可本地不烧钱演示；真实使用可留空 Key，启动后在网页「设置 → AI 设置」填写
 
 # 2) Node 22 可直接加载 .env 启动（或手动 export）
 node --no-warnings --env-file=.env server.js
@@ -200,19 +200,14 @@ git pull
 # 安装 ffmpeg、fonts-noto-cjk、创建 /etc/home-inventory/ai-video.env、安装 drop-in 并重启
 sudo bash deploy/ai-video-install.sh
 
-# 编辑环境变量，填入真实中转站 Key
-sudo nano /etc/home-inventory/ai-video.env
-sudo chmod 600 /etc/home-inventory/ai-video.env
-
-# 重启并查看日志
-sudo systemctl restart home-inventory
+# 查看日志与健康状态
 sudo journalctl -u home-inventory -f
 curl -s http://127.0.0.1:3000/api/ai-video/health
 ```
 
 > 安全：`/etc/home-inventory/ai-video.env` 仅 root 可读；不要写进仓库、systemd 单元文件或前端。`AI_VIDEO_SIGN_SECRET` 留空时会自动使用现有 `data/config.json` 的会话密钥，也可单独生成。
 
-> **推荐方式**：登录网站 →「设置」→「AI 设置」，添加中转站（地址 + API Key）并给「AI 创作（视频 / 图片）」选择它，保存后立即生效，无需改环境变量或重启。页面配置保存在 `data/ai-config.json`，优先于 `AI_VIDEO_BASE_URL` / `AI_VIDEO_API_KEY` / `AI_VIDEO_ENABLED` / `AI_VIDEO_DAILY_LIMIT` / `AI_VIDEO_MAX_CONCURRENT_TASKS`；其余 `AI_VIDEO_*`（FFmpeg、水印、存储、超时等）仍由环境变量控制。点「从环境变量 / 旧配置导入」可把现有 `ai-video.env` 里的中转站和 Key 导入页面管理。
+> **推荐方式（无需编辑环境文件）**：登录网站 →「设置」→「AI 设置」，添加中转站（地址 + API Key）并给「AI 创作（视频 / 图片）」选择它，保存后立即生效，无需改环境变量或重启。安装脚本生成的 `ai-video.env` 已把地址和 Key 留空，直接按下面方式在网页填写即可。页面配置保存在 `data/ai-config.json`，优先于 `AI_VIDEO_BASE_URL` / `AI_VIDEO_API_KEY` / `AI_VIDEO_ENABLED` / `AI_VIDEO_DAILY_LIMIT` / `AI_VIDEO_MAX_CONCURRENT_TASKS`；其余 `AI_VIDEO_*`（FFmpeg、水印、存储、超时等）仍由环境变量控制。点「从环境变量 / 旧配置导入」可把现有 `ai-video.env` 里的中转站和 Key 导入页面管理。
 
 ### 4.4 Nginx 反向代理
 
@@ -337,7 +332,7 @@ npm test
 ### 真实联调验收
 
 ```bash
-# 先部署并配置好 AI_VIDEO_API_KEY，重启服务后执行：
+# 先在网页「设置 → AI 设置」配置好中转站并给「AI 创作」选择它（或配置好 AI_VIDEO_API_KEY），再执行：
 INVENTORY_PASSWORD='你的登录密码' AI_VIDEO_ACCEPT_BASE='http://你的站点' \
   node scripts/ai-video-real-acceptance.js
 ```

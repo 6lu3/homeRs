@@ -1776,6 +1776,15 @@ route('PUT', /^\/api\/ai-config$/, async (req, res) => {
     throw e;
   }
 });
+route('POST', /^\/api\/ai-config\/models$/, async (req, res) => {
+  const body = (await readJson(req)) || {};
+  try {
+    json(res, 200, await aiConfig.listModels(body));
+  } catch (e) {
+    if (e instanceof AiConfigError) throw new HttpError(e.status || 400, e.message);
+    throw e;
+  }
+});
 route('POST', /^\/api\/ai-config\/import-env$/, (req, res) => {
   try {
     const view = aiConfig.importFromEnv({ legacy: config, env: process.env, sessionSecret: config.secret });

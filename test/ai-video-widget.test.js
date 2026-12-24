@@ -32,3 +32,20 @@ test('前端组件使用 Shadow DOM 隔离样式，并通过同域接口调用',
   assert.ok(html.includes('<ai-video-studio'));
   assert.ok(html.includes('/ai-video/ai-video-widget.js'));
 });
+
+test('AI 视频已作为首页同级页内视图接入', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..', 'public');
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  const widget = fs.readFileSync(path.join(root, 'ai-video', 'ai-video-widget.js'), 'utf8');
+  assert.ok(html.includes('id="view-ai-video"'));
+  assert.ok(html.includes('<ai-video-studio api-base="/api/ai-video"'));
+  assert.ok(html.includes('/ai-video/ai-video-widget.js'));
+  assert.ok(html.includes('/ai-video/ai-video-view.css'));
+  assert.ok(app.includes("if (view === 'ai-video') { $('#view-ai-video').classList.remove('hidden')"));
+  assert.ok(app.includes("$('#aiv-back').addEventListener"));
+  assert.ok(widget.includes('AiVideoStudio.prototype.enter'));
+  assert.ok(widget.includes('AiVideoStudio.prototype.leave'));
+});

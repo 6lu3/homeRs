@@ -176,6 +176,23 @@
     this.stopWatching();
   };
 
+  // 供 SPA 视图进入/离开时调用：进入时恢复界面并刷新数据，离开时停止进度订阅。
+  AiVideoStudio.prototype.enter = function () {
+    this.$('#login-msg').hidden = true;
+    this.$('#main').hidden = false;
+    var self = this;
+    var ready = this._state.models.length ? Promise.resolve() : this.loadModels();
+    ready.then(function () { return self.loadHistory(); }).then(function () {
+      if (self._state.current && !TERMINAL[self._state.current.status] && !self._state.es && !self._state.pollTimer) {
+        self.watchTask(self._state.current.id);
+      }
+    });
+  };
+
+  AiVideoStudio.prototype.leave = function () {
+    this.stopWatching();
+  };
+
   AiVideoStudio.prototype.api = async function (path, options) {
     var opts = options || {};
     var headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});

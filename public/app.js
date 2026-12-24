@@ -612,14 +612,15 @@
   // ---------- 视图切换 ----------
   $$('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
   function switchView(view) {
-    if (view === 'ai-video') { location.href = '/ai-video.html'; return; }
     if (state.view === 'study') flushEpisodeSaves();
     if (state.view === 'fitness') fitnessView.leave();
     const leavingHa = state.view === 'ha' && view !== 'ha';
     const leavingChat = state.view === 'chat' && view !== 'chat';
     const leavingDailyHot = state.view === 'daily-hot' && view !== 'daily-hot';
+    const leavingAiVideo = state.view === 'ai-video' && view !== 'ai-video';
     if (leavingHa) stopHa();
     if (leavingChat) chatView.leave();
+    if (leavingAiVideo) $('#view-ai-video ai-video-studio')?.leave?.();
     state.view = view;
     document.body.classList.toggle('ha-active', view === 'ha');
     document.body.classList.toggle('chat-active', view === 'chat');
@@ -641,6 +642,7 @@
       if (leavingHa) $('[data-go="ha"]')?.focus();
       if (leavingChat) $('[data-go="chat"]')?.focus();
       if (leavingDailyHot) $('[data-go="daily-hot"]')?.focus();
+      if (leavingAiVideo) $('[data-go="ai-video"]')?.focus();
       renderHome().catch(err => {
         if (state.view === 'home') toast(err.message);
       });
@@ -657,6 +659,7 @@
     if (view === 'shopping') { $('#view-shopping').classList.remove('hidden'); renderShopping(); }
     if (view === 'tools') $('#view-tools').classList.remove('hidden');
     if (view === 'daily-hot') { $('#view-daily-hot').classList.remove('hidden'); enterDailyHot(); }
+    if (view === 'ai-video') { $('#view-ai-video').classList.remove('hidden'); $('#view-ai-video ai-video-studio')?.enter?.(); }
     if (view === 'menu') { $('#view-menu').classList.remove('hidden'); enterMenu(); }
     if (view === 'fitness') { $('#view-fitness').classList.remove('hidden'); fitnessView.enter(); }
     if (view === 'study') { $('#view-study').classList.remove('hidden'); enterStudy(); }
@@ -664,6 +667,7 @@
   }
   $('#ha-back', haPage).addEventListener('click', () => switchView('home'));
   $('#dh-back').addEventListener('click', () => switchView('home'));
+  $('#aiv-back').addEventListener('click', () => switchView('home'));
   $$('#view-daily-hot .dh-tab').forEach(t => t.addEventListener('click', () => {
     dailyHotState.board = t.dataset.board;
     renderDailyHot();

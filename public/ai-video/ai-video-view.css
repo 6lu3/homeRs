@@ -1,0 +1,4 @@
+/* AI 视频页内视图：只作用于 #view-ai-video，不改动站点其他样式 */
+#view-ai-video .topbar { padding-inline: max(14px, (100% - 920px) / 2); }
+#view-ai-video .topbar h2 { flex: 1; }
+.aiv-page { max-width: 920px; width: 100%; margin: 0 auto; padding-top: 12px; }

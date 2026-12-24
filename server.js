@@ -1342,11 +1342,26 @@ route('GET', /^\/api\/dashboard$/, (req, res) => {
 // 每日热点：读取采集脚本写入 data/daily-hot/ 的两张榜快照
 const { BOARD_IDS, boardView } = require('./lib/daily-hot');
 const { createDailyHotStore } = require('./lib/daily-hot-store');
+const { createDailyHotReader, ReaderError } = require('./lib/daily-hot-reader');
 const dailyHotStore = createDailyHotStore(path.join(DATA_DIR, 'daily-hot'));
+const dailyHotReader = createDailyHotReader();
 route('GET', /^\/api\/daily-hot$/, (req, res) => {
   const boards = {};
   for (const id of BOARD_IDS) boards[id] = boardView(dailyHotStore.read(id));
   json(res, 200, { boards });
+});
+route('GET', /^\/api\/daily-hot\/read$/, async (req, res, _m, url) => {
+  const target = String(url.searchParams.get('url') || '').trim();
+  const snapshot = dailyHotStore.read('domestic');
+  const item = snapshot && Array.isArray(snapshot.items)
+    ? snapshot.items.find(entry => entry && entry.url === target) : null;
+  if (!item) throw new HttpError(404, '这条热点已更新或不存在，请刷新列表后重试');
+  try {
+    json(res, 200, await dailyHotReader.read(item));
+  } catch (err) {
+    if (err instanceof ReaderError) throw new HttpError(err.status, err.message);
+    throw err;
+  }
 });
 
 // ---------- 每周工作记录（纯逻辑见 lib/work.js；长期记录，不自动清理） ----------

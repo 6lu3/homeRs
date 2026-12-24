@@ -169,3 +169,43 @@ test('三张榜标签栏按三列布局', () => {
   assert.ok(cols, 'dh-tabs 需要定义列数');
   assert.equal(Number(cols[1]), tabs.length);
 });
+
+test('render readable 模式为国内热点提供站内阅读入口', () => {
+  const readable = render({ view: okView(), selectedSource: '', readable: true });
+  assert.match(readable, /class="dh-title" href="https:\/\/example\.com\/a" target="_blank" rel="noopener noreferrer" data-read-url="https:\/\/example\.com\/a"/);
+  assert.match(readable, /<button type="button" class="dh-read" data-read-url="https:\/\/example\.com\/a" data-read-title="话题一">站内阅读<\/button>/);
+  assert.equal(readable.includes('查看原文'), true);
+
+  const plain = render({ view: okView() });
+  assert.equal(plain.includes('data-read-url'), false);
+  assert.equal(plain.includes('站内阅读'), false);
+
+  const noUrl = render({
+    view: okView({ items: [{ rank: 1, title: '无链接', why: '', sources: ['weibo'], url: '' }] }),
+    readable: true,
+  });
+  assert.equal(noUrl.includes('data-read-url'), false);
+  assert.equal(noUrl.includes('站内阅读'), false);
+});
+
+test('站内阅读弹窗：页面结构与前端只在国内榜启用阅读入口', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const html = read('public/index.html');
+  for (const id of ['dh-reader', 'dh-reader-title', 'dh-reader-source', 'dh-reader-body', 'dh-reader-origin', 'dh-reader-close']) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+  const app = read('public/app.js');
+  assert.match(app, /readable:\s*board === 'domestic'/);
+  assert.match(app, /\/api\/daily-hot\/read\?url=/);
+  assert.match(app, /data-read-url/);
+  assert.match(app, /function openDhReader/);
+  assert.match(app, /dh-reader-close/);
+  const css = read('public/daily-hot.css');
+  assert.match(css, /\.dh-reader-dialog/);
+  assert.match(css, /\.dh-read\b/);
+  const server = read('server.js');
+  assert.match(server, /\/api\\\/daily-hot\\\/read\$/);
+  assert.match(server, /dailyHotStore\.read\('domestic'\)/);
+});

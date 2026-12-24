@@ -615,7 +615,7 @@
       panel.innerHTML = `<p class="dh-status">${dailyHotState.boards ? '暂时无法获取热点' : '加载中…'}</p>`;
       return;
     }
-    panel.innerHTML = DailyHotView.render({ view, selectedSource: dailyHotState.sources[board] });
+    panel.innerHTML = DailyHotView.render({ view, selectedSource: dailyHotState.sources[board], readable: board === 'domestic' });
   }
   async function enterDailyHot() {
     dailyHotState.error = false;
@@ -633,6 +633,86 @@
     if (state.view === 'daily-hot') renderDailyHot();
   }
 
+  const dhReader = {
+    dialog: $('#dh-reader'), title: $('#dh-reader-title'), source: $('#dh-reader-source'),
+    body: $('#dh-reader-body'), origin: $('#dh-reader-origin'), close: $('#dh-reader-close'),
+    seq: 0, cache: new Map(),
+  };
+  function dhReaderNode(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function renderDhReader(data, fallbackTitle) {
+    const body = dhReader.body;
+    body.replaceChildren();
+    body.scrollTop = 0;
+    dhReader.title.textContent = data.title || fallbackTitle || '热点阅读';
+    const time = data.fetchedAt ? DailyHotView.formatBeijing(data.fetchedAt) : '';
+    dhReader.source.textContent = [data.site || '站内阅读', time ? `抓取于 ${time}` : ''].filter(Boolean).join(' · ');
+    if (data.mode === 'search') {
+      body.append(dhReaderNode('p', 'dh-reader-note', '未抓取到完整正文，以下是相关新闻摘要：'));
+      for (const item of (Array.isArray(data.results) ? data.results : [])) {
+        const card = document.createElement('article');
+        card.className = 'dh-reader-result';
+        const heading = document.createElement('a');
+        heading.className = 'dh-reader-result-title';
+        heading.href = item.url;
+        heading.target = '_blank';
+        heading.rel = 'noopener noreferrer';
+        heading.textContent = item.title || '相关报道';
+        card.append(heading);
+        if (item.site) card.append(dhReaderNode('p', 'dh-reader-result-meta', item.site));
+        if (item.summary) card.append(dhReaderNode('p', 'dh-reader-result-summary', item.summary));
+        body.append(card);
+      }
+    } else {
+      if (data.mode === 'summary') body.append(dhReaderNode('p', 'dh-reader-note', '以下为该热点的摘要内容：'));
+      for (const paragraph of (Array.isArray(data.paragraphs) ? data.paragraphs : [])) {
+        body.append(dhReaderNode('p', 'dh-reader-para', paragraph));
+      }
+    }
+    if (data.url && data.url !== data.originalUrl) {
+      const foot = dhReaderNode('p', 'dh-reader-article-link', '正文来源：');
+      const link = document.createElement('a');
+      link.href = data.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = '打开本文原始页面';
+      foot.append(link);
+      body.append(foot);
+    }
+  }
+  async function openDhReader(url, title) {
+    if (!url) return;
+    const seq = ++dhReader.seq;
+    dhReader.title.textContent = title || '热点阅读';
+    dhReader.source.textContent = '正在抓取正文…';
+    dhReader.body.replaceChildren(dhReaderNode('p', 'dh-reader-loading', '正在获取原文内容，请稍候…'));
+    dhReader.origin.href = url;
+    dhReader.origin.classList.remove('hidden');
+    if (!dhReader.dialog.open) dhReader.dialog.showModal();
+    const cached = dhReader.cache.get(url);
+    if (cached) {
+      if (seq === dhReader.seq) renderDhReader(cached, title);
+      return;
+    }
+    try {
+      const data = await api('/api/daily-hot/read?url=' + encodeURIComponent(url));
+      if (seq !== dhReader.seq) return;
+      dhReader.cache.set(url, data);
+      renderDhReader(data, title);
+    } catch (error) {
+      if (seq !== dhReader.seq) return;
+      dhReader.source.textContent = '读取失败';
+      dhReader.body.replaceChildren(
+        dhReaderNode('p', 'dh-reader-error', error.message || '暂时无法读取正文'),
+        dhReaderNode('p', 'dh-reader-hint', '可以点击下方「查看原文」在浏览器中打开原始链接。'),
+      );
+    }
+  }
+
   // ---------- 视图切换 ----------
   $$('.tab').forEach(t => t.addEventListener('click', () => switchView(t.dataset.view)));
   function switchView(view) {
@@ -644,6 +724,7 @@
     const leavingAiVideo = state.view === 'ai-video' && view !== 'ai-video';
     if (leavingHa) stopHa();
     if (leavingChat) chatView.leave();
+    if (leavingDailyHot) { dhReader.seq++; if (dhReader.dialog.open) dhReader.dialog.close(); }
     if (leavingAiVideo) $('#view-ai-video ai-video-studio')?.leave?.();
     state.view = view;
     document.body.classList.toggle('ha-active', view === 'ha');
@@ -702,6 +783,12 @@
     $('#dh-tab-' + dailyHotState.board)?.focus();
   }));
   $('#daily-hot-board').addEventListener('click', e => {
+    const read = e.target.closest('[data-read-url]');
+    if (read) {
+      e.preventDefault();
+      openDhReader(read.dataset.readUrl, read.dataset.readTitle || '');
+      return;
+    }
     const chip = e.target.closest('[data-source]');
     if (!chip) return;
     dailyHotState.sources[dailyHotState.board] = chip.dataset.source;
@@ -709,6 +796,9 @@
     const same = $$('#daily-hot-board [data-source]').find(b => b.dataset.source === chip.dataset.source);
     same?.focus();
   });
+  $('#dh-reader-close').addEventListener('click', () => dhReader.dialog.close());
+  dhReader.dialog.addEventListener('click', e => { if (e.target === dhReader.dialog) dhReader.dialog.close(); });
+  dhReader.dialog.addEventListener('close', () => { dhReader.seq++; });
   // ---------- 每周菜单 ----------
   const MEAL_NAMES = { breakfast: '早', lunch: '午', dinner: '晚' };
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];

@@ -66,7 +66,7 @@
     } catch { return ''; }
   }
 
-  function render({ view, selectedSource = '' } = {}) {
+  function render({ view, selectedSource = '', readable = false } = {}) {
     const v = view || {};
     const items = Array.isArray(v.items) ? v.items : [];
     const opts = sourceOptions(items);
@@ -86,17 +86,21 @@
         html += '<ol class="dh-list">' + shown.map((it, i) => {
           const url = safeUrl(it && it.url);
           const title = esc(it && it.title);
+          const readAttrs = readable && url
+            ? ` data-read-url="${esc(url)}" data-read-title="${esc(it && it.title)}"` : '';
           const titleHtml = url
-            ? `<a class="dh-title" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${title}</a>`
+            ? `<a class="dh-title" href="${esc(url)}" target="_blank" rel="noopener noreferrer"${readAttrs}>${title}</a>`
             : `<span class="dh-title">${title}</span>`;
           const src = (Array.isArray(it && it.sources) ? it.sources : [])
             .map(s => `<span class="dh-src">${esc(labelFor(s))}</span>`).join('');
           const hotText = it && typeof it.hot === 'string' && it.hot.trim()
             ? `<span class="dh-hot">${esc(it.hot.trim())}</span>` : '';
+          const readButton = readable && url
+            ? `<button type="button" class="dh-read"${readAttrs}>站内阅读</button>` : '';
           const link = url
             ? `<a class="dh-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看原文</a>`
             : '';
-          return `<li class="dh-item"><span class="dh-rank">${i + 1}</span><div class="dh-body">${titleHtml}<p class="dh-why">${esc(it && it.why)}</p><p class="dh-meta">${src}${hotText}${link}</p></div></li>`;
+          return `<li class="dh-item"><span class="dh-rank">${i + 1}</span><div class="dh-body">${titleHtml}<p class="dh-why">${esc(it && it.why)}</p><p class="dh-meta">${src}${hotText}${readButton}${link}</p></div></li>`;
         }).join('') + '</ol>';
       }
     }

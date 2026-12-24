@@ -18,6 +18,25 @@
     toast,
     onSaved: () => { loadReceiptStatus(); loadAsrStatus(); loadReportStatus(); },
   });
+  const aiModels = window.AiModels.create($('#ai-models'), {
+    api,
+    toast,
+    confirmAction: (message, opts) => askConfirm(message, opts),
+    onSaved: () => { $('#view-ai-video ai-video-studio')?.loadModels?.(); },
+  });
+  let aiSettingsTab = 'services';
+  function showAiSettingsTab(tab) {
+    aiSettingsTab = tab === 'models' ? 'models' : 'services';
+    $$('.ai-tab').forEach(b => {
+      const on = b.dataset.aiTab === aiSettingsTab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    $('#ai-tab-services').classList.toggle('hidden', aiSettingsTab !== 'services');
+    $('#ai-tab-models').classList.toggle('hidden', aiSettingsTab !== 'models');
+    if (aiSettingsTab === 'models') aiModels.load();
+    else aiSettings.load();
+  }
   let haSession;
 
   function stopHa() {
@@ -641,7 +660,8 @@
     if (asr.target !== ({ items: 'quick', work: 'work', chat: 'chat' })[view]) asrAbort();
     if (view === 'locations') { $('#view-locations').classList.remove('hidden'); renderLocations(); }
     if (view === 'plans') { $('#view-plans').classList.remove('hidden'); enterPlans(); }
-    if (view === 'settings') { $('#view-settings').classList.remove('hidden'); loadReportStatus(); aiSettings.load(); }
+    if (view === 'settings') { $('#view-settings').classList.remove('hidden'); loadReportStatus(); }
+    if (view === 'ai-settings') { $('#view-ai-settings').classList.remove('hidden'); showAiSettingsTab(aiSettingsTab); }
     if (view === 'home') {
       $('#view-home').classList.remove('hidden');
       if (leavingHa) $('[data-go="ha"]')?.focus();
@@ -670,6 +690,9 @@
     if (view === 'study') { $('#view-study').classList.remove('hidden'); enterStudy(); }
     if (view === 'work') { $('#view-work').classList.remove('hidden'); enterWork(); }
   }
+  $('#open-ai-settings').addEventListener('click', () => switchView('ai-settings'));
+  $('#ai-settings-back').addEventListener('click', () => switchView('settings'));
+  $$('.ai-tab').forEach(t => t.addEventListener('click', () => showAiSettingsTab(t.dataset.aiTab)));
   $('#ha-back', haPage).addEventListener('click', () => switchView('home'));
   $('#dh-back').addEventListener('click', () => switchView('home'));
   $('#aiv-back').addEventListener('click', () => switchView('home'));

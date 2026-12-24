@@ -1785,6 +1785,28 @@ route('POST', /^\/api\/ai-config\/models$/, async (req, res) => {
     throw e;
   }
 });
+route('GET', /^\/api\/ai-config\/video-models$/, (req, res) => json(res, 200, aiConfig.modelsConfig(process.env)));
+route('PUT', /^\/api\/ai-config\/video-models$/, async (req, res) => {
+  const body = (await readJson(req)) || {};
+  try {
+    const view = aiConfig.saveModelsConfig(body, process.env);
+    aiVideo.reloadConfig();
+    json(res, 200, view);
+  } catch (e) {
+    if (e instanceof AiConfigError) throw new HttpError(e.status || 400, e.message);
+    throw e;
+  }
+});
+route('POST', /^\/api\/ai-config\/video-models\/reset$/, (req, res) => {
+  try {
+    const view = aiConfig.resetModelsConfig(process.env);
+    aiVideo.reloadConfig();
+    json(res, 200, view);
+  } catch (e) {
+    if (e instanceof AiConfigError) throw new HttpError(e.status || 400, e.message);
+    throw e;
+  }
+});
 route('POST', /^\/api\/ai-config\/import-env$/, (req, res) => {
   try {
     const view = aiConfig.importFromEnv({ legacy: config, env: process.env, sessionSecret: config.secret });

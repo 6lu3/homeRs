@@ -176,7 +176,7 @@ window.AiSettings = (() => {
         return;
       }
       const html = [];
-      html.push('<p class="muted ai-intro">所有 AI 功能共用下面的中转站。部署后无需修改配置文件或运行命令：在这里添加中转站、点「获取模型」选择模型并保存即可，立即生效；密钥只保存在服务器，不会显示在网页。环境变量仍可作为部署默认值；迁移服务器时可复制 data 目录，或用 node scripts/ai-config.js export --with-secrets 导出。AI 问答里单独导入的服务仍在问答页「管理服务」中维护。</p>');
+      html.push('<p class="muted ai-intro">所有 AI 功能共用下面的中转站。部署后无需修改配置文件或运行命令：在这里添加中转站、点「获取模型」选择模型并保存即可，立即生效；密钥只保存在服务器，不会显示在网页。AI 创作可用的视频/图片模型在「AI 创作模型」标签里管理。环境变量仍可作为部署默认值；迁移服务器时可复制 data 目录，或用 node scripts/ai-config.js export --with-secrets 导出。AI 问答里单独导入的服务仍在问答页「管理服务」中维护。</p>');
       if (draft.error) html.push(`<p class="err">${esc(draft.error)}</p>`);
       html.push('<div class="ai-block"><h4>中转站</h4>');
       if (!draft.relays.length) html.push('<p class="muted">还没有添加中转站。点下方「添加中转站」，填入接口地址和 API Key 并保存，然后在下面给各 AI 服务选择它并获取模型即可；也可以继续沿用环境变量 / 旧配置。</p>');

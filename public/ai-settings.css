@@ -27,3 +27,19 @@
 @media (max-width: 420px) {
   .ai-service .row { grid-template-columns: 1fr; }
 }
+
+.ai-tabs { display: flex; gap: 4px; margin-bottom: 12px; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius-badge); background: var(--field-bg); }
+.ai-tab { flex: 1; border: 0; background: transparent; padding: 8px 10px; border-radius: var(--radius-badge); color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.ai-tab.active { background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow-card); }
+.ai-entry { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.ai-entry:hover { background: var(--field-bg); }
+.ai-entry-txt { display: flex; flex-direction: column; gap: 2px; }
+.ai-entry-txt span { font-size: 13px; color: var(--muted); }
+.ai-model-toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+.ai-model-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-btn); background: var(--field-bg); }
+.ai-model-card.ai-model-off { opacity: .72; }
+.ai-model-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ai-model-head strong { font-size: 15px; }
+.ai-model-actions { display: flex; gap: 4px; margin-left: auto; }
+.ai-model-actions .btn { padding: 3px 8px; }
+.ai-model-card .row { gap: 8px; }

@@ -631,12 +631,36 @@
   <p class="muted pad">提示：点击位置名可改名或删除，使用添加按钮可新增下级（如柜子、抽屉、层）。</p>
 </section>
 
+<!-- AI 设置（独立页面） -->
+<section id="view-ai-settings" class="screen subview hidden" aria-labelledby="ai-settings-title">
+  <header class="topbar">
+    <button type="button" id="ai-settings-back" class="icon-btn" aria-label="返回设置"><svg class="ico" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+    <h2 id="ai-settings-title"><svg class="ico" aria-hidden="true"><use href="#i-gear"></use></svg>AI 设置</h2>
+  </header>
+  <div class="pad">
+    <div class="ai-tabs" role="tablist" aria-label="AI 设置分类">
+      <button type="button" class="ai-tab active" data-ai-tab="services" role="tab" aria-selected="true">中转站与服务</button>
+      <button type="button" class="ai-tab" data-ai-tab="models" role="tab" aria-selected="false">AI 创作模型</button>
+    </div>
+    <div id="ai-tab-services" role="tabpanel">
+      <div id="ai-settings" class="ai-settings"><p class="muted">正在读取 AI 设置…</p></div>
+    </div>
+    <div id="ai-tab-models" role="tabpanel" class="hidden">
+      <div id="ai-models" class="ai-settings"><p class="muted">正在读取模型配置…</p></div>
+    </div>
+  </div>
+</section>
+
 <!-- 设置 -->
 <section id="view-settings" class="screen subview hidden">
   <header class="topbar"><h2>设置</h2></header>
   <div class="pad">
     <h3>AI 设置</h3>
-    <div id="ai-settings" class="ai-settings"><p class="muted">正在读取 AI 设置…</p></div>
+    <button type="button" class="ai-entry" id="open-ai-settings">
+      <span class="ai-entry-txt"><b>打开 AI 设置</b><span>中转站、各 AI 服务模型、AI 创作模型管理</span></span>
+      <svg class="ico" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+    </button>
+    <p class="muted">AI 问答、AI 创作、小票识别、语音识别、周报整理的中转站和模型都在独立页面里统一配置，保存立即生效。</p>
 
     <h3>数据备份</h3>
     <a class="btn block" href="/api/export.csv" download>导出 CSV（可用 Excel 打开）</a>
@@ -964,6 +988,7 @@
 <script src="/daily-hot-view.js"></script>
 <script src="/ai-video/ai-video-widget.js"></script>
 <script src="/ai-settings.js"></script>
+<script src="/ai-models.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

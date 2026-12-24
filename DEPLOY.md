@@ -262,7 +262,7 @@ sudo chown -R $USER:$USER ~/home-inventory/data
 sudo systemctl start home-inventory
 ```
 
-`data/config.json` 一起复制过去的话，密码也随之迁移；`data/ai-config.json`（设置 → AI 设置）也会一起迁移，网页导入的问答服务在 `data/chat-providers.json`。
+`data/config.json` 一起复制过去的话，密码也随之迁移；`data/ai-config.json`（设置 → AI 设置）和 `data/ai-video-models.json`（AI 创作模型管理）也会一起迁移，网页导入的问答服务在 `data/chat-providers.json`。
 
 ---
 

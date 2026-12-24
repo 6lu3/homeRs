@@ -213,3 +213,48 @@ test('模型列表接口：登录保护、用已保存或页面填写的中转�
   r = await reqJson(base, 'POST', '/api/ai-config/models', cookie, { baseUrl: 'ftp://x' });
   assert.equal(r.status, 400);
 });
+
+test('AI 创作模型管理接口：登录保护、校验、保存后模型列表立即生效并可恢复默认', async t => {
+  const { base, login } = await start(t);
+  assert.equal((await fetch(base + '/api/ai-config/video-models')).status, 401);
+  const cookie = await login();
+  let r = await reqJson(base, 'GET', '/api/ai-config/video-models', cookie);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.source, 'default');
+  assert.equal(r.body.canReset, false);
+  assert.equal(r.body.models.some(m => m.id === 'kling-v3'), true);
+  assert.equal(Array.isArray(r.body.defaults.video.durations), true);
+
+  r = await reqJson(base, 'PUT', '/api/ai-config/video-models', cookie, {
+    models: [
+      { id: 'test-video', kind: 'video', label: '测试视频', enabled: true, durations: [4, 8], resolutions: ['720p'], defaultDuration: 4, defaultResolution: '720p', supportsImage: false, requiresImage: false, maxPromptLength: 1200 },
+      { id: 'test-image', kind: 'image', label: '测试图片', enabled: true, sizes: ['512x512'], defaultSize: '512x512', supportsImage: false, requiresImage: false, maxPromptLength: 1000 },
+      { id: 'off-video', kind: 'video', label: '停用视频', enabled: false, durations: [5], resolutions: ['720p'], defaultDuration: 5, defaultResolution: '720p' },
+    ],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.source, 'custom');
+  assert.equal(r.body.canReset, true);
+  assert.deepEqual(r.body.models.map(m => m.id), ['test-video', 'test-image', 'off-video']);
+
+  // AI 创作模型列表立即反映新配置（不需要重启）
+  let list = await reqJson(base, 'GET', '/api/ai-video/models', cookie);
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.body.models.map(m => m.id), ['test-video', 'test-image']);
+  assert.equal(list.body.models[0].label, '测试视频');
+  assert.deepEqual(list.body.models[0].durations, [4, 8]);
+
+  // 校验失败返回 400 且不改动现有配置
+  r = await reqJson(base, 'PUT', '/api/ai-config/video-models', cookie, { models: [{ id: 'bad id' }] });
+  assert.equal(r.status, 400);
+  assert.match(r.body.error, /模型 ID/);
+  list = await reqJson(base, 'GET', '/api/ai-video/models', cookie);
+  assert.deepEqual(list.body.models.map(m => m.id), ['test-video', 'test-image']);
+
+  // 恢复默认
+  r = await reqJson(base, 'POST', '/api/ai-config/video-models/reset', cookie, {});
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.source, 'default');
+  list = await reqJson(base, 'GET', '/api/ai-video/models', cookie);
+  assert.equal(list.body.models.some(m => m.id === 'kling-v3'), true);
+});

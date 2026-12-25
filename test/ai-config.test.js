@@ -35,10 +35,11 @@ test('默认状态：没有配置文件时所有服务沿用环境变量，且�
   const view = aiConfig.publicView();
   assert.equal(view.configured, false);
   assert.deepEqual(view.relays, []);
-  for (const name of SERVICE_NAMES) assert.equal(view.services[name].mode, 'env');
+  for (const name of SERVICE_NAMES) assert.equal(view.services[name].mode, name === 'translate' ? 'inherit' : 'env', name);
   assert.equal(view.services.chat.format, 'openai');
   assert.equal(view.services.asr.format, 'responses');
   assert.equal(view.services.report.format, '');
+  assert.equal(view.services.translate.format, '');
   assert.equal(JSON.stringify(view).includes('apiKey'), false);
 });
 
@@ -56,6 +57,7 @@ test('保存中转站与各服务：密钥只落盘，不回传；页面配置�
       receipt: { mode: 'relay', relayId: 'main', model: 'gpt-4o-mini', format: 'openai', timeoutSec: 45, dailyLimit: 20, extra: { temperature: 0 } },
       asr: { mode: 'relay', relayId: 'main', model: 'gpt-4o-audio', format: 'responses', timeoutSec: 25, dailyLimit: 80, maxSeconds: 40, extra: { thinking: { type: 'disabled' } } },
       report: { mode: 'relay', relayId: 'other', model: 'report-model', format: 'anthropic', timeoutSec: 100, dailyLimit: 10 },
+      translate: { mode: 'relay', relayId: 'main', model: 'glm-4', format: 'openai', timeoutSec: 50, dailyLimit: 12, extra: { temperature: 0.2 } },
     },
   });
   assert.equal(view.configured, true);
@@ -108,6 +110,17 @@ test('保存中转站与各服务：密钥只落盘，不回传；页面配置�
   const rp = reportAi.resolveConfig(rpIn.fileCfg, rpIn.env, {});
   assert.equal(rp.enabled, true);
   assert.equal(rp.inherited, false);
+
+  // 热点翻译：单独指定中转站、模型和额外参数
+  const tlIn = aiConfig.serviceInputs('translate', undefined, {});
+  assert.equal(tlIn.fileCfg.url, 'https://relay.example.com/v1/chat/completions');
+  assert.equal(tlIn.fileCfg.key, 'sk-secret-main');
+  assert.equal(tlIn.fileCfg.model, 'glm-4');
+  assert.equal(tlIn.fileCfg.format, 'openai');
+  assert.equal(tlIn.fileCfg.timeoutSec, 50);
+  assert.equal(tlIn.fileCfg.dailyLimit, 12);
+  assert.deepEqual(tlIn.fileCfg.extra, { temperature: 0.2 });
+  assert.equal(tlIn.fileCfg.inherit, undefined);
 
   // AI 创作：中转站根地址（去掉 /v1）和密钥覆盖部署环境变量
   const videoEnv = aiConfig.videoEnv({ AI_VIDEO_BASE_URL: 'https://old.example.com', AI_VIDEO_API_KEY: 'old', AI_VIDEO_WATERMARK_TEXT: 'AI 生成' });
@@ -200,6 +213,47 @@ test('周报沿用图片识别（小票识别）配置', t => {
   assert.equal(rp2.url, rc.url);
 });
 
+test('热点翻译：默认沿用、可覆盖模型参数、关闭或单独选择中转站', t => {
+  const aiConfig = createAiConfig({ dataDir: tmpDir(t) });
+  // 默认沿用文字模型
+  let input = aiConfig.serviceInputs('translate', undefined, {});
+  assert.equal(input.fileCfg.inherit, true);
+  assert.equal(input.fileCfg.url, undefined);
+
+  // 沿用时可覆盖模型、格式、超时、额度和额外参数
+  aiConfig.save({
+    relays: [],
+    services: { translate: { mode: 'inherit', model: 'text-model', format: 'responses', timeoutSec: 40, dailyLimit: 15, extra: { temperature: 0.1 } } },
+  });
+  input = aiConfig.serviceInputs('translate', undefined, {});
+  assert.equal(input.fileCfg.inherit, true);
+  assert.equal(input.fileCfg.model, 'text-model');
+  assert.equal(input.fileCfg.format, 'responses');
+  assert.equal(input.fileCfg.timeoutSec, 40);
+  assert.equal(input.fileCfg.dailyLimit, 15);
+  assert.deepEqual(input.fileCfg.extra, { temperature: 0.1 });
+
+  // 关闭
+  aiConfig.save({ relays: [], services: { translate: { mode: 'off' } } });
+  input = aiConfig.serviceInputs('translate', undefined, {});
+  assert.equal(input.fileCfg.disabled, true);
+  assert.equal(input.fileCfg.inherit, undefined);
+
+  // 单独指定中转站：format 留空按 openai 兼容接口处理
+  aiConfig.save({
+    relays: [{ id: 'r', baseUrl: 'https://r.example.com/v1', apiKey: 'sk-r' }],
+    services: { translate: { mode: 'relay', relayId: 'r', model: 'm', format: '' } },
+  });
+  input = aiConfig.serviceInputs('translate', undefined, {});
+  assert.equal(input.fileCfg.url, 'https://r.example.com/v1/chat/completions');
+  assert.equal(input.fileCfg.key, 'sk-r');
+  assert.equal(input.fileCfg.model, 'm');
+  assert.equal(input.fileCfg.format, 'openai');
+
+  // 不支持沿用环境变量的模式
+  assert.throws(() => aiConfig.save({ relays: [], services: { translate: { mode: 'env' } } }), /热点翻译/);
+});
+
 test('校验：非法地址、未知中转站、格式、数值与重复名称', t => {
   const aiConfig = createAiConfig({ dataDir: tmpDir(t) });
   const bad = (input, re) => assert.throws(() => aiConfig.save(input), err => err instanceof AiConfigError && re.test(err.message) && err.status === 400);
@@ -257,6 +311,7 @@ test('从环境变量与旧配置导入：相同中转站合并，密钥不出�
   assert.equal(view.services.chat.model, 'gpt-4o');
   assert.equal(view.services.report.mode, 'relay');
   assert.equal(view.services.report.relayId, other.id);
+  assert.equal(view.services.translate.mode, 'inherit');
   assert.equal(view.services.video.dailyLimit, 7);
   assert.equal(view.services.video.maxConcurrentTasks, 3);
   assert.equal(aiConfig.videoEnv(env).AI_VIDEO_BASE_URL, 'https://old.example.com');

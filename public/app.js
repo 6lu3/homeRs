@@ -602,20 +602,84 @@
   });
 
   // ---------- 每日热点 ----------
-  const dailyHotState = { boards: null, board: 'domestic', sources: { domestic: '', general: '', ai: '' }, error: false };
+  const dailyHotState = {
+    boards: null, board: 'domestic', sources: { domestic: '', general: '', ai: '' }, error: false,
+    translations: { general: {}, ai: {} },
+    translation: {
+      general: { state: 'idle', for: '', pending: false, error: '' },
+      ai: { state: 'idle', for: '', pending: false, error: '' },
+    },
+    showOriginal: { general: false, ai: false },
+  };
   let dailyHotSeq = 0;
+  const DAILY_HOT_TRANSLATABLE = new Set(['general', 'ai']);
+  function dailyHotTranslatedView(board, view) {
+    if (!view || !DAILY_HOT_TRANSLATABLE.has(board) || dailyHotState.showOriginal[board]) return view;
+    const map = dailyHotState.translations[board] || {};
+    const items = Array.isArray(view.items) ? view.items : [];
+    if (!items.some(it => it && typeof it.url === 'string' && map[it.url])) return view;
+    return {
+      ...view,
+      items: items.map(it => {
+        const tr = it && typeof it.url === 'string' ? map[it.url] : null;
+        if (!tr || typeof tr.title !== 'string' || !tr.title.trim()) return it;
+        return { ...it, title: tr.title, why: typeof tr.why === 'string' ? tr.why : it.why, translated: true };
+      }),
+    };
+  }
+  function dailyHotSignature(view) {
+    const items = Array.isArray(view && view.items) ? view.items : [];
+    return `${(view && view.updatedAt) || ''}|${items.map(it => `${(it && it.url) || ''}\n${(it && it.title) || ''}`).join('|')}`;
+  }
   function renderDailyHot() {
     const board = dailyHotState.board;
     $$('#view-daily-hot .dh-tab').forEach(t => t.setAttribute('aria-selected', t.dataset.board === board ? 'true' : 'false'));
     const panel = $('#daily-hot-board');
     panel.setAttribute('aria-labelledby', 'dh-tab-' + board);
     if (dailyHotState.error) { panel.innerHTML = '<p class="dh-status">暂时无法获取热点</p>'; return; }
-    const view = dailyHotState.boards && dailyHotState.boards[board];
-    if (!view) {
+    const rawView = dailyHotState.boards && dailyHotState.boards[board];
+    if (!rawView) {
       panel.innerHTML = `<p class="dh-status">${dailyHotState.boards ? '暂时无法获取热点' : '加载中…'}</p>`;
       return;
     }
-    panel.innerHTML = DailyHotView.render({ view, selectedSource: dailyHotState.sources[board], readable: board === 'domestic' });
+    const view = dailyHotTranslatedView(board, rawView);
+    const translate = DAILY_HOT_TRANSLATABLE.has(board)
+      ? {
+          state: dailyHotState.translation[board].state,
+          showOriginal: !!dailyHotState.showOriginal[board],
+          error: dailyHotState.translation[board].error || '',
+          stale: !!(dailyHotState.translation[board].for && dailyHotState.translation[board].for !== dailyHotSignature(rawView)),
+        }
+      : null;
+    panel.innerHTML = DailyHotView.render({ view, selectedSource: dailyHotState.sources[board], readable: board === 'domestic', translate });
+  }
+  // 只在用户点击「翻译成中文 / 翻译新内容 / 重试翻译」时调用，打开榜单不会自动翻译。
+  function translateDailyHot() {
+    const board = dailyHotState.board;
+    if (!DAILY_HOT_TRANSLATABLE.has(board)) return;
+    const view = dailyHotState.boards && dailyHotState.boards[board];
+    if (!view || !Array.isArray(view.items) || !view.items.length) return;
+    const t = dailyHotState.translation[board];
+    if (t.pending) return;
+    const sig = dailyHotSignature(view);
+    t.pending = true;
+    t.state = 'loading';
+    t.error = '';
+    renderDailyHot();
+    api('/api/daily-hot/translate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board }),
+    }).then(r => {
+      dailyHotState.translations[board] = r && r.translations && typeof r.translations === 'object' ? r.translations : {};
+      t.state = 'done';
+      t.for = sig;
+    }).catch(err => {
+      t.state = 'error';
+      t.error = (err && err.message) || '请稍后再试';
+      t.for = sig;
+    }).finally(() => {
+      t.pending = false;
+      if (dailyHotState.board === board) renderDailyHot();
+    });
   }
   async function enterDailyHot() {
     dailyHotState.error = false;
@@ -783,6 +847,18 @@
     $('#dh-tab-' + dailyHotState.board)?.focus();
   }));
   $('#daily-hot-board').addEventListener('click', e => {
+    const toggle = e.target.closest('[data-translate-toggle]');
+    if (toggle) {
+      const board = dailyHotState.board;
+      dailyHotState.showOriginal[board] = !dailyHotState.showOriginal[board];
+      renderDailyHot();
+      return;
+    }
+    const retry = e.target.closest('[data-translate-retry]');
+    if (retry) {
+      translateDailyHot();
+      return;
+    }
     const read = e.target.closest('[data-read-url]');
     if (read) {
       e.preventDefault();

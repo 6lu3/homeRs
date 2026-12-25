@@ -7,8 +7,12 @@ window.AiSettings = (() => {
     receipt: [['openai', 'OpenAI 兼容（chat/completions）'], ['responses', 'OpenAI Responses'], ['anthropic', 'Anthropic（messages）']],
     asr: [['responses', 'OpenAI Responses']],
     report: [['', '跟随小票识别 / 默认'], ['openai', 'OpenAI 兼容（chat/completions）'], ['responses', 'OpenAI Responses'], ['anthropic', 'Anthropic（messages）']],
+    translate: [['', '跟随沿用的服务 / 默认'], ['openai', 'OpenAI 兼容（chat/completions）'], ['responses', 'OpenAI Responses'], ['anthropic', 'Anthropic（messages）']],
   };
   const MODE_TEXT = { env: '沿用环境变量 / 旧配置', off: '关闭（不使用）', inherit: '沿用小票识别的配置' };
+  const modeLabel = (svc, mode) => mode === 'inherit'
+    ? (svc.name === 'translate' ? '沿用 AI 问答 / 周报整理（默认）' : '沿用小票识别的配置')
+    : (MODE_TEXT[mode] || mode);
   const SERVICES = [
     {
       name: 'chat', label: 'AI 问答', hint: '网页里的 AI 问答对话；模型留空时会自动从该中转站获取模型列表。',
@@ -35,6 +39,11 @@ window.AiSettings = (() => {
       modes: ['env', 'inherit', 'off'], hasModel: true, hasFormat: true, modelHint: '留空沿用小票识别的模型',
       numbers: [['timeoutSec', '超时（秒）', '默认 90'], ['dailyLimit', '每日上限（0 不限）', '默认 20']], hasExtra: true,
     },
+    {
+      name: 'translate', label: '热点翻译', hint: '把「每日热点」里综合热点和 AI 科技的英文标题、上榜原因译成中文；默认沿用 AI 问答或周报整理的模型，也可以单独指定中转站和模型。只有点击榜单上的「翻译成中文」才会调用。',
+      modes: ['inherit', 'off'], hasModel: true, hasFormat: true, modelHint: '留空自动沿用 / 选择模型',
+      numbers: [['timeoutSec', '超时（秒）', '默认 60'], ['dailyLimit', '每日翻译次数（0 不限）', '默认 20']], hasExtra: true,
+    },
   ];
 
   function create(container, { api, toast, onSaved } = {}) {
@@ -53,7 +62,7 @@ window.AiSettings = (() => {
       for (const svc of SERVICES) {
         const s = (view && view.services && view.services[svc.name]) || {};
         services[svc.name] = {
-          mode: ['env', 'off', 'relay', 'inherit'].includes(s.mode) ? s.mode : 'env',
+          mode: ['env', 'off', 'relay', 'inherit'].includes(s.mode) ? s.mode : (svc.name === 'translate' ? 'inherit' : 'env'),
           relayId: s.relayId || '',
           model: s.model || '',
           format: s.format !== undefined ? s.format : '',
@@ -91,6 +100,10 @@ window.AiSettings = (() => {
         if (!s.enabled) return '当前状态：未启用' + (s.problem ? '（' + s.problem + '）' : '');
         return '当前状态：可用' + (s.hasTemplate ? '' : '（还没上传周报模板）');
       }
+      if (name === 'translate') {
+        if (!s.enabled) return '当前状态：不可用' + (s.problem ? '（' + s.problem + '）' : '');
+        return '当前状态：可用' + (s.source ? '（' + s.source + '）' : '');
+      }
       return s.enabled ? '当前状态：可用' : '当前状态：未启用';
     }
 
@@ -101,6 +114,7 @@ window.AiSettings = (() => {
         receipt: '/api/receipt/status',
         asr: '/api/asr/status',
         report: '/api/report/status',
+        translate: '/api/daily-hot/translate/status',
       };
       const opts = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
         ? { signal: AbortSignal.timeout(4000), cache: 'no-store' } : { cache: 'no-store' };
@@ -137,8 +151,7 @@ window.AiSettings = (() => {
       const s = draft.services[svc.name];
       const selected = s.mode === 'relay' ? s.relayId : s.mode;
       const modes = [...svc.modes];
-      if (svc.name === 'report' && modes.includes('env')) modes.splice(1, 0, 'inherit');
-      let options = modes.map(m => `<option value="${m}"${selected === m ? ' selected' : ''}>${esc(MODE_TEXT[m])}</option>`).join('');
+      let options = modes.map(m => `<option value="${m}"${selected === m ? ' selected' : ''}>${esc(modeLabel(svc, m))}</option>`).join('');
       options += draft.relays.map(r => `<option value="${esc(r.id)}"${selected === r.id ? ' selected' : ''}>使用中转站：${esc(r.name || r.baseUrl || '未命名')}</option>`).join('');
       const fields = [];
       if (svc.hasModel) {
@@ -195,10 +208,21 @@ window.AiSettings = (() => {
       return draft && draft.relays.find(r => r.id === id);
     }
 
-    // 该服务实际使用的中转站：周报选择「沿用小票识别」时取小票识别的中转站。
+    // 该服务实际使用的中转站：周报选择「沿用小票识别」时取小票识别的中转站；热点翻译沿用文字模型时依次找 AI 问答、周报、小票识别。
     function effectiveRelay(svc) {
       if (!draft) return null;
       const s = draft.services[svc.name];
+      if (svc.name === 'translate' && s.mode === 'inherit') {
+        const chat = draft.services.chat;
+        if (chat.mode === 'relay' && findRelay(chat.relayId)) return findRelay(chat.relayId);
+        const report = draft.services.report;
+        if (report.mode === 'relay' && findRelay(report.relayId)) return findRelay(report.relayId);
+        if (report.mode === 'inherit') {
+          const receipt = draft.services.receipt;
+          if (receipt.mode === 'relay' && findRelay(receipt.relayId)) return findRelay(receipt.relayId);
+        }
+        return null;
+      }
       let relayId = s.relayId;
       if (svc.name === 'report' && s.mode === 'inherit') {
         const receipt = draft.services.receipt;
@@ -218,7 +242,9 @@ window.AiSettings = (() => {
         state.items = [];
         state.error = svc.name === 'report' && draft.services.report.mode === 'inherit'
           ? '请先给小票识别选择中转站，再获取模型列表'
-          : '请先在上方选择要使用的中转站（没有中转站时先添加并填写地址和 API Key）';
+          : svc.name === 'translate' && draft.services.translate.mode === 'inherit'
+            ? '请先在 AI 问答、周报整理或小票识别里选择中转站，或给热点翻译单独选择中转站'
+            : '请先在上方选择要使用的中转站（没有中转站时先添加并填写地址和 API Key）';
         render();
         return;
       }
@@ -268,6 +294,7 @@ window.AiSettings = (() => {
           else { svc.mode = 'relay'; svc.relayId = v; }
           delete modelLists[el.dataset.svc];
           if (el.dataset.svc === 'receipt') delete modelLists.report;
+          if (['chat', 'receipt', 'report'].includes(el.dataset.svc)) delete modelLists.translate;
         } else if (el.dataset.field === 'modelPick') {
           if (el.value) {
             svc.model = el.value;
@@ -374,7 +401,7 @@ window.AiSettings = (() => {
         modelLists = {};
         for (const svc of SERVICES) {
           const s = draft.services[svc.name];
-          if (s.mode === 'relay' && s.relayId === id) { s.mode = 'env'; s.relayId = ''; }
+          if (s.mode === 'relay' && s.relayId === id) { s.mode = svc.name === 'translate' ? 'inherit' : 'env'; s.relayId = ''; }
         }
         render();
       } else if (act === 'fetch-models') {

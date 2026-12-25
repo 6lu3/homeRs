@@ -209,3 +209,89 @@ test('站内阅读弹窗：页面结构与前端只在国内榜启用阅读入�
   assert.match(server, /\/api\\\/daily-hot\\\/read\$/);
   assert.match(server, /dailyHotStore\.read\('domestic'\)/);
 });
+
+test('render 翻译栏覆盖加载、完成、原文、失败和待翻译状态', () => {
+  const loading = render({ view: okView(), translate: { state: 'loading', showOriginal: false, error: '' } });
+  assert.match(loading, /class="dh-translate-bar"/);
+  assert.equal(loading.includes('正在翻译成中文…'), true);
+  assert.equal(loading.includes('data-translate-toggle'), false);
+
+  const done = render({ view: okView(), translate: { state: 'done', showOriginal: false, error: '' } });
+  assert.equal(done.includes('已翻译为中文'), true);
+  assert.match(done, /data-translate-toggle/);
+  assert.match(done, />显示原文</);
+  assert.equal(done.includes('翻译新内容'), false);
+
+  const stale = render({ view: okView(), translate: { state: 'done', showOriginal: false, stale: true } });
+  assert.equal(stale.includes('已翻译为中文，有新内容'), true);
+  assert.match(stale, /data-translate-retry>翻译新内容</);
+
+  const staleOriginal = render({ view: okView(), translate: { state: 'done', showOriginal: true, stale: true } });
+  assert.equal(staleOriginal.includes('当前显示英文原文'), true);
+  assert.equal(staleOriginal.includes('data-translate-retry'), false);
+
+  const original = render({ view: okView(), translate: { state: 'done', showOriginal: true, error: '' } });
+  assert.equal(original.includes('当前显示英文原文'), true);
+  assert.match(original, />显示中文</);
+
+  const error = render({ view: okView(), translate: { state: 'error', error: 'AI 服务出错（HTTP 500）' } });
+  assert.equal(error.includes('翻译暂不可用：AI 服务出错（HTTP 500）'), true);
+  assert.match(error, /data-translate-retry/);
+
+  const idle = render({ view: okView(), translate: { state: 'idle' } });
+  assert.match(idle, /data-translate-retry>翻译成中文</);
+
+  const escaped = render({ view: okView(), translate: { state: 'error', error: '<img src=x>' } });
+  assert.equal(escaped.includes('<img src=x>'), false);
+  assert.equal(escaped.includes('&lt;img src=x&gt;'), true);
+
+  assert.equal(render({ view: okView() }).includes('dh-translate-bar'), false);
+});
+
+test('render 给已翻译条目加标记', () => {
+  const translated = render({ view: okView({ items: [{ ...items[0], title: '中文标题', why: '中文原因', translated: true }] }) });
+  assert.match(translated, /<span class="dh-translated" title="由 AI 翻译">译<\/span>/);
+  assert.equal(translated.includes('中文标题'), true);
+  assert.equal(render({ view: okView() }).includes('dh-translated'), false);
+});
+
+test('热点翻译：只由按钮主动触发，不在打开榜单时自动翻译', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const server = read('server.js');
+  assert.match(server, /\/api\\\/daily-hot\\\/translate\$/);
+  assert.match(server, /\/api\\\/daily-hot\\\/translate\\\/status\$/);
+  assert.match(server, /board !== 'general' && board !== 'ai'/);
+  assert.match(server, /dailyHotTranslator\.translate\(items\)/);
+  const app = read('public/app.js');
+  assert.match(app, /\/api\/daily-hot\/translate/);
+  assert.match(app, /DAILY_HOT_TRANSLATABLE = new Set\(\['general', 'ai'\]\)/);
+  assert.match(app, /function translateDailyHot\(/);
+  assert.match(app, /data-translate-toggle/);
+  assert.match(app, /data-translate-retry/);
+  assert.match(app, /stale:/);
+  assert.equal(/maybeTranslateDailyHot/.test(app), false);
+  // 进入榜单和切换榜单时不会自动发起翻译
+  const enter = app.slice(app.indexOf('async function enterDailyHot'), app.indexOf('const dhReader'));
+  assert.equal(enter.includes('translateDailyHot'), false);
+  const tabs = app.slice(
+    app.indexOf("$$('#view-daily-hot .dh-tab').forEach(t => t.addEventListener('click'"),
+    app.indexOf("$('#daily-hot-board').addEventListener('click'"));
+  assert.equal(tabs.includes('translateDailyHot'), false);
+  const boardClick = app.slice(
+    app.indexOf("$('#daily-hot-board').addEventListener('click'"),
+    app.indexOf("$('#dh-reader-close').addEventListener"));
+  assert.match(boardClick, /translateDailyHot\(\)/);
+  const css = read('public/daily-hot.css');
+  assert.match(css, /\.dh-translate-bar/);
+  assert.match(css, /\.dh-translate-btn\.start/);
+  assert.match(css, /\.dh-translated/);
+});
+
+test('render 空榜或不可用时不显示翻译栏', () => {
+  const empty = render({ view: okView({ state: 'empty', items: [] }), translate: { state: 'idle' } });
+  assert.equal(empty.includes('dh-translate-bar'), false);
+  const unavailable = render({ view: { ...okView(), state: 'unavailable', updatedAt: null, failure: true, items: [] }, translate: { state: 'idle' } });
+  assert.equal(unavailable.includes('dh-translate-bar'), false);
+});

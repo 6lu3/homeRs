@@ -1343,8 +1343,96 @@ route('GET', /^\/api\/dashboard$/, (req, res) => {
 const { BOARD_IDS, boardView } = require('./lib/daily-hot');
 const { createDailyHotStore } = require('./lib/daily-hot-store');
 const { createDailyHotReader, ReaderError } = require('./lib/daily-hot-reader');
+const { createDailyHotTranslator, TranslateError } = require('./lib/daily-hot-translate');
 const dailyHotStore = createDailyHotStore(path.join(DATA_DIR, 'daily-hot'));
 const dailyHotReader = createDailyHotReader();
+// 热点翻译是独立的 AI 服务（AI 设置 → 热点翻译）：
+//  · 默认「沿用 AI 问答 / 周报整理」：优先 AI 问答的模型（含自动获取的模型列表），其次周报整理（可能沿用图片识别）；
+//  · 也可以单独指定中转站和模型，或在 AI 设置里关闭。
+const DAILY_HOT_TRANSLATE_TIMEOUT = 60;
+const DAILY_HOT_TRANSLATE_DAILY_LIMIT = 20;
+let dailyHotChatModelCache = null;
+function pickDailyHotTextModel(models) {
+  const usable = (Array.isArray(models) ? models : []).filter(m => m && typeof m.model === 'string' && m.model);
+  // 自动模型列表里常有语音、图片、嵌入等专用模型，优先跳过这些
+  const nonText = /(embed|whisper|tts|audio|speech|transcribe|rerank|moderation|image|dall-?e|flux|video|sora|veo|kling|seedance)/i;
+  return usable.find(m => !nonText.test(m.model)) || usable[0] || null;
+}
+async function chatTextModelForTranslate(preferredModel = '') {
+  const chat = chatCfg();
+  if (!chat) return null;
+  const first = Array.isArray(chat.models) ? chat.models[0] : null;
+  if (first && first.url && first.key && first.model) {
+    return { url: first.url, key: first.key, model: first.model, format: first.format || 'openai', timeoutSec: chat.timeoutSec || DAILY_HOT_TRANSLATE_TIMEOUT };
+  }
+  if (chat.discovery && chat.discovery.url && chat.discovery.key) {
+    const d = chat.discovery;
+    if (preferredModel) {
+      return { url: d.url, key: d.key, model: preferredModel, format: d.format || 'openai', timeoutSec: chat.timeoutSec || DAILY_HOT_TRANSLATE_TIMEOUT };
+    }
+    const cacheKey = `${d.modelsUrl}\n${d.key}`;
+    if (dailyHotChatModelCache && dailyHotChatModelCache.key === cacheKey && Date.now() - dailyHotChatModelCache.at < 5 * 60 * 1000) {
+      return dailyHotChatModelCache.cfg;
+    }
+    const models = await fetchChatModelList(d, fetch, chat.timeoutSec);
+    const picked = pickDailyHotTextModel(models);
+    if (!picked) return null;
+    const cfg = { url: d.url, key: d.key, model: picked.model, format: d.format || 'openai', timeoutSec: chat.timeoutSec || DAILY_HOT_TRANSLATE_TIMEOUT };
+    dailyHotChatModelCache = { key: cacheKey, at: Date.now(), cfg };
+    return cfg;
+  }
+  return null;
+}
+function translateDailyLimit(file) {
+  return Number.isInteger(file.dailyLimit) && file.dailyLimit >= 0 ? file.dailyLimit : DAILY_HOT_TRANSLATE_DAILY_LIMIT;
+}
+async function dailyHotTranslateConfig() {
+  const input = aiConfig.serviceInputs('translate', {}, process.env);
+  const file = (input && input.fileCfg) || {};
+  if (file.disabled) return { enabled: false, problem: '热点翻译已关闭' };
+  if (file.inherit) {
+    let chatModel = null;
+    try { chatModel = await chatTextModelForTranslate(file.model || ''); } catch { chatModel = null; }
+    if (chatModel) {
+      return {
+        enabled: true, url: chatModel.url, key: chatModel.key,
+        model: file.model || chatModel.model,
+        format: file.format || chatModel.format,
+        extra: file.extra || {},
+        timeoutSec: file.timeoutSec || chatModel.timeoutSec,
+        dailyLimit: translateDailyLimit(file),
+        source: '沿用 AI 问答',
+      };
+    }
+    try {
+      const report = reportCfg();
+      if (report && report.enabled) {
+        return {
+          enabled: true, url: report.url, key: report.key,
+          model: file.model || report.model,
+          format: file.format || report.format || 'openai',
+          extra: file.extra && Object.keys(file.extra).length ? file.extra : (report.extra || {}),
+          timeoutSec: file.timeoutSec || report.timeoutSec || DAILY_HOT_TRANSLATE_TIMEOUT,
+          dailyLimit: translateDailyLimit(file),
+          source: '沿用周报整理',
+        };
+      }
+    } catch { /* 周报配置不可用时按未配置处理 */ }
+    return { enabled: false, problem: '还没有可用的文字模型，请在 AI 问答或周报整理里配置，或给热点翻译单独选择中转站和模型' };
+  }
+  if (!file.url || !file.key) return { enabled: false, problem: '请选择已填写 API Key 的中转站' };
+  if (!file.model) return { enabled: false, problem: '还没有填写模型' };
+  return {
+    enabled: true, url: file.url, key: file.key, model: file.model,
+    format: file.format || 'openai', extra: file.extra || {},
+    timeoutSec: file.timeoutSec || DAILY_HOT_TRANSLATE_TIMEOUT,
+    dailyLimit: translateDailyLimit(file),
+    source: '单独配置',
+  };
+}
+const dailyHotTranslator = createDailyHotTranslator({
+  getConfig: dailyHotTranslateConfig, dataDir: path.join(DATA_DIR, 'daily-hot'), log: console.log,
+});
 route('GET', /^\/api\/daily-hot$/, (req, res) => {
   const boards = {};
   for (const id of BOARD_IDS) boards[id] = boardView(dailyHotStore.read(id));
@@ -1360,6 +1448,30 @@ route('GET', /^\/api\/daily-hot\/read$/, async (req, res, _m, url) => {
     json(res, 200, await dailyHotReader.read(item));
   } catch (err) {
     if (err instanceof ReaderError) throw new HttpError(err.status, err.message);
+    throw err;
+  }
+});
+route('GET', /^\/api\/daily-hot\/translate\/status$/, async (req, res) => {
+  let cfg;
+  try { cfg = await dailyHotTranslateConfig(); }
+  catch { cfg = { enabled: false, problem: '读取热点翻译配置失败' }; }
+  json(res, 200, {
+    enabled: !!cfg.enabled,
+    source: cfg.enabled ? (cfg.source || '') : '',
+    problem: cfg.enabled ? '' : (cfg.problem || ''),
+  });
+});
+route('POST', /^\/api\/daily-hot\/translate$/, async (req, res) => {
+  const body = (await readJson(req)) || {};
+  const board = String(body.board || '').trim();
+  if (board !== 'general' && board !== 'ai') throw new HttpError(400, '仅综合热点和 AI 科技支持翻译');
+  const snapshot = dailyHotStore.read(board);
+  const items = snapshot && Array.isArray(snapshot.items) ? snapshot.items : [];
+  if (!items.length) throw new HttpError(409, '榜单还没有可翻译的热点，请稍后再试');
+  try {
+    json(res, 200, { board, translations: await dailyHotTranslator.translate(items) });
+  } catch (err) {
+    if (err instanceof TranslateError) throw new HttpError(err.status, err.message);
     throw err;
   }
 });
@@ -1703,7 +1815,7 @@ route('POST', /^\/api\/report\/export$/, async (req, res) => {
 });
 
 // ---------- AI 问答：已授权的模型列表与流式对话 ----------
-const { resolveConfig: resolveChatConfig, createChatService } = require('./lib/chat');
+const { resolveConfig: resolveChatConfig, createChatService, fetchModelList: fetchChatModelList } = require('./lib/chat');
 const chatCfg = () => {
   const input = aiConfig.serviceInputs('chat', config.chat, process.env);
   return resolveChatConfig(input.fileCfg, input.env, reportCfg());

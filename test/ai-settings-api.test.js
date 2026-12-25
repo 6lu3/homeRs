@@ -63,7 +63,14 @@ test('AI 设置接口：登录保护、校验、保存后各服务立即生效�
   assert.equal(r.status, 200);
   assert.equal(r.body.configured, false);
   assert.deepEqual(r.body.relays, []);
-  for (const name of ['chat', 'video', 'receipt', 'asr', 'report']) assert.equal(r.body.services[name].mode, 'env');
+  for (const name of ['chat', 'video', 'receipt', 'asr', 'report']) assert.equal(r.body.services[name].mode, 'env', name);
+  assert.equal(r.body.services.translate.mode, 'inherit');
+
+  // 没有任何文字模型时，热点翻译显示不可用及原因
+  r = await reqJson(base, 'GET', '/api/daily-hot/translate/status', cookie);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.enabled, false);
+  assert.match(r.body.problem, /文字模型/);
 
   r = await reqJson(base, 'PUT', '/api/ai-config', cookie, { relays: [{ id: 'bad', name: '坏', baseUrl: 'ftp://x.example.com' }], services: {} });
   assert.equal(r.status, 400);
@@ -102,6 +109,33 @@ test('AI 设置接口：登录保护、校验、保存后各服务立即生效�
   assert.equal(JSON.stringify(chatStatus).includes('sk-ui-secret'), false);
   assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.ready, true);
   assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.enabled, true);
+  // 热点翻译默认沿用 AI 问答的模型
+  let translateStatus = (await reqJson(base, 'GET', '/api/daily-hot/translate/status', cookie)).body;
+  assert.equal(translateStatus.enabled, true);
+  assert.match(translateStatus.source, /AI 问答/);
+
+  // 热点翻译可单独指定中转站和模型，也可指定沿用但覆盖模型
+  payload.services.translate = { mode: 'relay', relayId: 'main', model: 'gpt-4o-mini', format: 'openai' };
+  r = await reqJson(base, 'PUT', '/api/ai-config', cookie, payload);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  translateStatus = (await reqJson(base, 'GET', '/api/daily-hot/translate/status', cookie)).body;
+  assert.equal(translateStatus.enabled, true);
+  assert.match(translateStatus.source, /单独配置/);
+
+  payload.services.translate = { mode: 'relay', relayId: 'main', model: '' };
+  r = await reqJson(base, 'PUT', '/api/ai-config', cookie, payload);
+  assert.equal(r.status, 200);
+  translateStatus = (await reqJson(base, 'GET', '/api/daily-hot/translate/status', cookie)).body;
+  assert.equal(translateStatus.enabled, false);
+  assert.match(translateStatus.problem, /模型/);
+
+  payload.services.translate = { mode: 'off' };
+  r = await reqJson(base, 'PUT', '/api/ai-config', cookie, payload);
+  assert.equal(r.status, 200);
+  translateStatus = (await reqJson(base, 'GET', '/api/daily-hot/translate/status', cookie)).body;
+  assert.equal(translateStatus.enabled, false);
+  assert.match(translateStatus.problem, /关闭/);
+  payload.services.translate = { mode: 'inherit' };
 
   // 关闭服务后立即失效
   payload.services.receipt = { mode: 'off' };
@@ -115,6 +149,9 @@ test('AI 设置接口：登录保护、校验、保存后各服务立即生效�
   assert.equal((await reqJson(base, 'GET', '/api/asr/status', cookie)).body.enabled, false);
   assert.equal((await reqJson(base, 'GET', '/api/report/status', cookie)).body.enabled, false);
   assert.equal((await reqJson(base, 'GET', '/api/chat/status', cookie)).body.enabled, false);
+  translateStatus = (await reqJson(base, 'GET', '/api/daily-hot/translate/status', cookie)).body;
+  assert.equal(translateStatus.enabled, false);
+  assert.match(translateStatus.problem, /文字模型/);
   assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.enabled, false);
   assert.equal((await reqJson(base, 'GET', '/api/ai-video/health', '')).body.ready, false);
 });

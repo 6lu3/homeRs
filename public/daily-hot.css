@@ -9,6 +9,14 @@
 .dh-tab { padding: 9px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 15px; cursor: pointer; }
 .dh-tab[aria-selected="true"] { background: var(--card); color: var(--primary-dark); font-weight: 600; box-shadow: var(--shadow-card); }
 .dh-status { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.dh-translate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -2px 0 10px; font-size: 13px; }
+.dh-translate-note { color: var(--muted); }
+.dh-translate-error { color: var(--danger, #b42318); overflow-wrap: anywhere; }
+.dh-translate-btn { padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius-badge); background: var(--card); color: var(--primary-dark); font: inherit; font-size: 12px; cursor: pointer; }
+.dh-translate-btn:hover { border-color: var(--primary); background: var(--primary-soft); }
+.dh-translate-btn.start { border-color: var(--primary); background: var(--primary-soft); font-weight: 600; }
+.dh-translate-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.dh-translated { padding: 2px 8px; border-radius: var(--radius-badge); background: var(--primary-soft); color: var(--primary-dark); }
 .dh-filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .dh-chip { padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-badge); background: var(--card); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .dh-chip.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-dark); font-weight: 600; }

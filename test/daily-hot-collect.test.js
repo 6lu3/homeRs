@@ -26,6 +26,17 @@ function rawWithTwo() {
   };
 }
 
+function rawWithItems(count) {
+  return {
+    schema_version: '1.1', kind: 'discovery', domain: '', outcome: 'ok', warnings: [],
+    source_status: { hackernews: { state: 'ok' } },
+    results: Array.from({ length: count }, (_, i) => ({
+      topic: `话题${i + 1}`, why_spiking: '原因', sources: ['hackernews'],
+      evidence_urls: [`https://example.com/${i + 1}`],
+    })),
+  };
+}
+
 test('BOARDS 默认领域', () => {
   assert.deepEqual(BOARDS, { general: { domain: '' }, ai: { domain: 'AI' } });
 });
@@ -157,4 +168,55 @@ test('collectAll 单榜失败不影响另一榜', async t => {
   assert.equal(ai.status, 'ok');
   assert.equal(ai.items.length, 2);
   assert.equal(ai.updatedAt, at.toISOString());
+});
+
+test('collectBoard 上游不足 10 条时用 fallback 补足', async t => {
+  const store = tmpStore(t);
+  const at = new Date('2026-12-11T00:00:00.000Z');
+  const calls = [];
+  const collector = createCollector({
+    store, now: () => at, discover: async () => rawWithTwo(),
+    fallback: async ({ board, existing, limit }) => {
+      calls.push({ board, existing: existing.length, limit });
+      return [{
+        topic: '补充话题', why_spiking: 'Hacker News: 100 points, 5 comments',
+        sources: ['hackernews'], evidence_urls: ['https://example.com/3'],
+      }];
+    },
+  });
+  const result = await collector.collectBoard('general');
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, [{ board: 'general', existing: 2, limit: 8 }]);
+  const snapshot = store.read('general');
+  assert.equal(snapshot.items.length, 3);
+  assert.equal(snapshot.items[2].title, '补充话题');
+  assert.equal(snapshot.items[2].rank, 3);
+  assert.equal(snapshot.sourceStatus.hackernews, 'ok');
+});
+
+test('collectBoard fallback 失败时保留上游结果', async t => {
+  const store = tmpStore(t);
+  const at = new Date('2026-12-11T00:00:00.000Z');
+  const collector = createCollector({
+    store, now: () => at, discover: async () => rawWithTwo(),
+    fallback: async () => { throw new Error('HN 接口超时'); },
+  });
+  const result = await collector.collectBoard('general');
+  assert.equal(result.ok, true);
+  const snapshot = store.read('general');
+  assert.equal(snapshot.items.length, 2);
+  assert.equal(snapshot.status, 'ok');
+});
+
+test('collectBoard 上游已满 10 条时不调用 fallback', async t => {
+  const store = tmpStore(t);
+  const at = new Date('2026-12-11T00:00:00.000Z');
+  let called = 0;
+  const collector = createCollector({
+    store, now: () => at, discover: async () => rawWithItems(10),
+    fallback: async () => { called += 1; return []; },
+  });
+  await collector.collectBoard('general');
+  assert.equal(called, 0);
+  assert.equal(store.read('general').items.length, 10);
 });

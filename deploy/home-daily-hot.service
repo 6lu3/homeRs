@@ -10,6 +10,7 @@ WorkingDirectory=/opt/home-inventory
 Environment="INVENTORY_DATA=/opt/home-inventory/data"
 Environment="LAST30DAYS_PYTHON=python3"
 Environment="LAST30DAYS_SKILL_DIR=/opt/last30days-skill"
+Environment="PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 ExecStart=/usr/local/bin/node --no-warnings scripts/daily-hot-collect.js
 TimeoutStartSec=900s
 StandardOutput=journal

@@ -35,6 +35,12 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+# 上游发现结果不足 10 条时会用 Hacker News 接口自动补足，不依赖 Digg/Reddit。
+# 如果服务器能访问 Digg，可手动安装 digg-pp-cli 到 /root/.local/bin（服务 PATH 已包含该目录）。
+if [ -x /root/.local/bin/digg-pp-cli ] || command -v digg-pp-cli >/dev/null 2>&1; then
+  echo "检测到可选的 digg-pp-cli，发现模式会在 Digg 可访问时尝试使用它。"
+fi
+
 SKILL_DIR="/opt/last30days-skill"
 PIN="46bf714b8518c62d0b34a63a703e332022dc89e2"
 if [ ! -d "$SKILL_DIR/.git" ]; then

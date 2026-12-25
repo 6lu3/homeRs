@@ -5,6 +5,7 @@ const path = require('node:path');
 const {
   BOARDS, buildDiscoverArgs, parseDiscoverOutput, runProcess, createCollector,
 } = require('../lib/daily-hot-collect');
+const { fetchHackerNewsFallback } = require('../lib/daily-hot-hn');
 const { createDailyHotStore } = require('../lib/daily-hot-store');
 
 const ROOT = path.join(__dirname, '..');
@@ -41,11 +42,22 @@ function defaultDiscover(opts) {
   };
 }
 
+function defaultFallback(opts) {
+  return ({ board, existing, limit }) => fetchHackerNewsFallback({
+    board, existing, limit, lookbackDays: opts.lookbackDays,
+  });
+}
+
 async function run({ env = process.env, discover, log = console.log } = {}) {
   const opts = resolveOptions(env);
   const store = createDailyHotStore(path.join(opts.dataDir, 'daily-hot'));
   const boards = { general: BOARDS.general, ai: { domain: opts.aiDomain } };
-  const collector = createCollector({ store, discover: discover || defaultDiscover(opts), boards });
+  const collector = createCollector({
+    store,
+    discover: discover || defaultDiscover(opts),
+    boards,
+    fallback: defaultFallback(opts),
+  });
   const results = await collector.collectAll();
   for (const r of results) {
     if (r.ok) {

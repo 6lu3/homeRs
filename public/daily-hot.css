@@ -74,6 +74,7 @@ a.dh-title:hover { text-decoration: underline; }
 .dh-reader-close:hover { color: inherit; }
 .dh-reader-close .ico { width: 18px; height: 18px; }
 .dh-reader-body { flex: 1; min-height: 120px; overflow: auto; padding: 16px 18px 20px; font-size: 16px; line-height: 1.8; overflow-wrap: anywhere; }
+.dh-reader-translate { margin: 0 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .dh-reader-para { margin: 0 0 12px; }
 .dh-reader-para:last-child { margin-bottom: 0; }
 .dh-reader-loading, .dh-reader-hint, .dh-reader-note { color: var(--muted); font-size: 13px; }

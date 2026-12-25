@@ -1440,14 +1440,35 @@ route('GET', /^\/api\/daily-hot$/, (req, res) => {
 });
 route('GET', /^\/api\/daily-hot\/read$/, async (req, res, _m, url) => {
   const target = String(url.searchParams.get('url') || '').trim();
-  const snapshot = dailyHotStore.read('domestic');
+  const board = String(url.searchParams.get('board') || 'domestic').trim();
+  if (!BOARD_IDS.includes(board)) throw new HttpError(400, '未知榜单');
+  const snapshot = dailyHotStore.read(board);
   const item = snapshot && Array.isArray(snapshot.items)
     ? snapshot.items.find(entry => entry && entry.url === target) : null;
   if (!item) throw new HttpError(404, '这条热点已更新或不存在，请刷新列表后重试');
   try {
-    json(res, 200, await dailyHotReader.read(item));
+    json(res, 200, await dailyHotReader.read(item, { board }));
   } catch (err) {
     if (err instanceof ReaderError) throw new HttpError(err.status, err.message);
+    throw err;
+  }
+});
+// 站内阅读正文翻译：只翻译当前榜单快照里条目的正文，不接受任意文本，避免变成通用翻译接口。
+route('POST', /^\/api\/daily-hot\/read\/translate$/, async (req, res) => {
+  const body = (await readJson(req)) || {};
+  const board = String(body.board || '').trim();
+  const target = String(body.url || '').trim();
+  if (board !== 'general' && board !== 'ai') throw new HttpError(400, '仅综合热点和 AI 科技需要翻译正文');
+  const snapshot = dailyHotStore.read(board);
+  const item = snapshot && Array.isArray(snapshot.items)
+    ? snapshot.items.find(entry => entry && entry.url === target) : null;
+  if (!item) throw new HttpError(404, '这条热点已更新或不存在，请刷新列表后重试');
+  try {
+    const article = await dailyHotReader.read(item, { board });
+    json(res, 200, await dailyHotTranslator.translateReader(article));
+  } catch (err) {
+    if (err instanceof ReaderError) throw new HttpError(err.status, err.message);
+    if (err instanceof TranslateError) throw new HttpError(err.status, err.message);
     throw err;
   }
 });

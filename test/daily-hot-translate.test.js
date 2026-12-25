@@ -264,3 +264,147 @@ test('热点翻译关闭或未配置好时使用配置给出的原因', async ()
     );
   }
 });
+
+test('正文翻译：翻译标题和段落，跳过已是中文的段落，并缓存结果', async () => {
+  const dir = tmp();
+  const prompts = [];
+  const fetchImpl = async (url, init) => {
+    const prompt = JSON.parse(init.body).messages[0].content;
+    prompts.push(prompt);
+    const ids = [...prompt.matchAll(/"id":(\d+)/g)].map(m => Number(m[1]));
+    return openaiReply({
+      title: prompt.includes('"title":"AI story"') ? 'AI 新闻标题' : '',
+      segments: ids.map(id => ({ id, text: `中文译文${id}` })),
+    });
+  };
+  const tr = createDailyHotTranslator({ getConfig: () => cfg(), dataDir: dir, fetchImpl, log: () => {} });
+  const data = {
+    ok: true, mode: 'article', title: 'AI story', site: 'Example',
+    url: 'https://news.example/story', finalUrl: 'https://news.example/story',
+    originalUrl: 'https://news.example/story', fetchedAt: '2026-12-25T00:00:00.000Z',
+    paragraphs: ['First English paragraph.', '已经是中文的段落。', 'Second English paragraph.'],
+  };
+  const out = await tr.translateReader(data);
+  assert.equal(out.translated, true);
+  assert.equal(out.title, 'AI 新闻标题');
+  assert.deepEqual(out.paragraphs, ['中文译文1', '已经是中文的段落。', '中文译文2']);
+  assert.equal(out.site, 'Example');
+  assert.equal(out.url, 'https://news.example/story');
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].includes('已经是中文的段落。'), false);
+
+  const again = await tr.translateReader(data);
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(again.paragraphs, out.paragraphs);
+
+  let reloadCalls = 0;
+  const tr2 = createDailyHotTranslator({
+    getConfig: () => cfg(), dataDir: dir, log: () => {},
+    fetchImpl: async () => { reloadCalls++; throw new Error('不应请求模型'); },
+  });
+  const reloaded = await tr2.translateReader(data);
+  assert.deepEqual(reloaded.paragraphs, out.paragraphs);
+  assert.equal(reloaded.title, out.title);
+  assert.equal(reloadCalls, 0);
+});
+
+test('正文翻译：支持相关新闻摘要模式，并保留链接与来源', async () => {
+  const prompts = [];
+  const tr = createDailyHotTranslator({
+    getConfig: () => cfg(), dataDir: tmp(), log: () => {},
+    fetchImpl: async (url, init) => {
+      const prompt = JSON.parse(init.body).messages[0].content;
+      prompts.push(prompt);
+      const ids = [...prompt.matchAll(/"id":(\d+)/g)].map(m => Number(m[1]));
+      return openaiReply({
+        title: prompt.includes('"title":"Topic"') ? '话题' : '',
+        segments: ids.map(id => ({ id, text: `中文内容${id}` })),
+      });
+    },
+  });
+  const data = {
+    mode: 'search', title: 'Topic', paragraphs: [], originalUrl: 'https://news.example/topic',
+    results: [
+      { title: 'Report one', url: 'https://a.example/1', site: 'Site A', summary: 'Summary one.' },
+      { title: 'Report two', url: 'https://b.example/2', site: 'Site B', summary: 'Summary two.' },
+    ],
+  };
+  const out = await tr.translateReader(data);
+  assert.equal(out.title, '话题');
+  assert.equal(out.results.length, 2);
+  assert.equal(out.results[0].url, 'https://a.example/1');
+  assert.equal(out.results[0].site, 'Site A');
+  assert.equal(out.results[0].title, '中文内容1');
+  assert.equal(out.results[0].summary, '中文内容2');
+  assert.equal(out.results[1].title, '中文内容3');
+  assert.equal(out.results[1].summary, '中文内容4');
+  assert.equal(prompts.length, 1);
+});
+
+test('正文翻译：长文分段调用模型，标题只在第一段请求，整篇只记一次用量', async () => {
+  let calls = 0;
+  const titleRequests = [];
+  const tr = createDailyHotTranslator({
+    getConfig: () => cfg({ dailyLimit: 1 }), dataDir: tmp(), log: () => {},
+    fetchImpl: async (url, init) => {
+      calls++;
+      const prompt = JSON.parse(init.body).messages[0].content;
+      titleRequests.push(prompt.includes('"title":"Big story"'));
+      const ids = [...prompt.matchAll(/"id":(\d+)/g)].map(m => Number(m[1]));
+      return openaiReply({
+        title: prompt.includes('"title":"Big story"') ? '大新闻' : '',
+        segments: ids.map(id => ({ id, text: `第${id}段` })),
+      });
+    },
+  });
+  const paragraphs = Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1} ` + 'word '.repeat(240).trim());
+  const out = await tr.translateReader({
+    mode: 'article', title: 'Big story', originalUrl: 'https://news.example/big', paragraphs,
+  });
+  assert.ok(calls >= 2, '长文应拆成多次请求');
+  assert.equal(titleRequests[0], true);
+  assert.equal(titleRequests.slice(1).every(v => v === false), true);
+  assert.equal(out.title, '大新闻');
+  assert.equal(out.paragraphs.length, 8);
+  out.paragraphs.forEach((p, i) => assert.equal(p, `第${i + 1}段`));
+
+  // 每日上限为 1：虽然内部调用了多次模型，整篇只算一次；另一篇就不能再翻
+  await assert.rejects(
+    tr.translateReader({ mode: 'article', title: 'Other', originalUrl: 'https://news.example/other', paragraphs: ['Another English paragraph.'] }),
+    e => e instanceof TranslateError && e.status === 429 && e.message.includes('次数'),
+  );
+});
+
+test('正文翻译：模型漏译段落后重试一次，仍不完整则报 502 且不写缓存', async () => {
+  const dir = tmp();
+  let calls = 0;
+  const tr = createDailyHotTranslator({
+    getConfig: () => cfg(), dataDir: dir, log: () => {},
+    fetchImpl: async () => {
+      calls++;
+      return openaiReply({ title: '标题', segments: [{ id: 1, text: '只翻第一段' }] });
+    },
+  });
+  await assert.rejects(
+    tr.translateReader({
+      mode: 'article', title: 'Title', originalUrl: 'https://news.example/x',
+      paragraphs: ['First English paragraph.', 'Second English paragraph.'],
+    }),
+    e => e instanceof TranslateError && e.status === 502 && e.message.includes('不完整'),
+  );
+  assert.equal(calls, 2);
+  assert.equal(fs.existsSync(path.join(dir, 'reader-translations.json')), false);
+});
+
+test('正文翻译：内容已经是中文时不调用模型也不消耗每日次数', async () => {
+  let calls = 0;
+  const tr = createDailyHotTranslator({
+    getConfig: () => cfg({ dailyLimit: 1 }), dataDir: tmp(), log: () => {},
+    fetchImpl: async () => { calls++; return openaiReply({ title: '', segments: [] }); },
+  });
+  const data = { mode: 'summary', title: '中文标题', originalUrl: 'https://news.example/cn', paragraphs: ['这已经是中文内容。'] };
+  const out = await tr.translateReader(data);
+  assert.equal(calls, 0);
+  assert.deepEqual(out.paragraphs, ['这已经是中文内容。']);
+  assert.equal(out.title, '中文标题');
+});

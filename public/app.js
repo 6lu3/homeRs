@@ -651,7 +651,7 @@
           stale: !!(dailyHotState.translation[board].for && dailyHotState.translation[board].for !== dailyHotSignature(rawView)),
         }
       : null;
-    panel.innerHTML = DailyHotView.render({ view, selectedSource: dailyHotState.sources[board], readable: board === 'domestic', translate });
+    panel.innerHTML = DailyHotView.render({ view, selectedSource: dailyHotState.sources[board], readable: true, translate });
   }
   // 只在用户点击「翻译成中文 / 翻译新内容 / 重试翻译」时调用，打开榜单不会自动翻译。
   function translateDailyHot() {
@@ -700,13 +700,42 @@
   const dhReader = {
     dialog: $('#dh-reader'), title: $('#dh-reader-title'), source: $('#dh-reader-source'),
     body: $('#dh-reader-body'), origin: $('#dh-reader-origin'), close: $('#dh-reader-close'),
-    seq: 0, cache: new Map(),
+    seq: 0, cache: new Map(), translations: new Map(),
+    original: null, translated: null, current: null,
+    translation: { state: 'idle', error: '', showOriginal: false },
   };
   function dhReaderNode(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text != null) node.textContent = text;
     return node;
+  }
+  // 综合热点 / AI 科技的正文是英文：在阅读弹窗里自动翻译一次（结果缓存在服务端），
+  // 也可以随时切回英文原文；国内热点不显示翻译栏。
+  function readerTranslateBar() {
+    const cur = dhReader.current;
+    if (!cur || !DAILY_HOT_TRANSLATABLE.has(cur.board)) return null;
+    const t = dhReader.translation;
+    if (t.state === 'idle') return null;
+    const bar = dhReaderNode('div', 'dh-translate-bar dh-reader-translate');
+    if (t.state === 'loading') {
+      bar.append(dhReaderNode('span', 'dh-translate-note', '正在翻译正文…'));
+    } else if (t.state === 'done') {
+      const showOriginal = !!t.showOriginal;
+      bar.append(dhReaderNode('span', 'dh-translate-note', showOriginal ? '当前显示英文原文' : '正文已翻译为中文'));
+      const toggle = dhReaderNode('button', 'dh-translate-btn', showOriginal ? '显示中文' : '显示原文');
+      toggle.type = 'button';
+      toggle.setAttribute('data-reader-translate-toggle', '');
+      bar.append(toggle);
+    } else if (t.state === 'error') {
+      const reason = t.error ? `：${t.error}` : '';
+      bar.append(dhReaderNode('span', 'dh-translate-error', `正文翻译暂不可用${reason}`));
+      const retry = dhReaderNode('button', 'dh-translate-btn', '重试翻译');
+      retry.type = 'button';
+      retry.setAttribute('data-reader-translate-retry', '');
+      bar.append(retry);
+    }
+    return bar;
   }
   function renderDhReader(data, fallbackTitle) {
     const body = dhReader.body;
@@ -715,6 +744,8 @@
     dhReader.title.textContent = data.title || fallbackTitle || '热点阅读';
     const time = data.fetchedAt ? DailyHotView.formatBeijing(data.fetchedAt) : '';
     dhReader.source.textContent = [data.site || '站内阅读', time ? `抓取于 ${time}` : ''].filter(Boolean).join(' · ');
+    const bar = readerTranslateBar();
+    if (bar) body.append(bar);
     if (data.mode === 'search') {
       body.append(dhReaderNode('p', 'dh-reader-note', '未抓取到完整正文，以下是相关新闻摘要：'));
       for (const item of (Array.isArray(data.results) ? data.results : [])) {
@@ -748,25 +779,70 @@
       body.append(foot);
     }
   }
-  async function openDhReader(url, title) {
+  function renderReaderCurrent() {
+    const cur = dhReader.current;
+    if (!cur || !dhReader.original) return;
+    const t = dhReader.translation;
+    const showTranslated = !!(dhReader.translated && t.state === 'done' && !t.showOriginal);
+    renderDhReader(showTranslated ? dhReader.translated : dhReader.original, cur.title);
+  }
+  function translateDhReader(seq, board, url) {
+    if (seq !== dhReader.seq || !DAILY_HOT_TRANSLATABLE.has(board)) return;
+    const key = board + '\n' + url;
+    const hit = dhReader.translations.get(key);
+    if (hit) {
+      dhReader.translated = hit;
+      dhReader.translation = { state: 'done', error: '', showOriginal: false };
+      renderReaderCurrent();
+      return;
+    }
+    if (dhReader.translation.state === 'loading') return;
+    dhReader.translation = { state: 'loading', error: '', showOriginal: false };
+    renderReaderCurrent();
+    api('/api/daily-hot/read/translate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ board, url }),
+    }).then(data => {
+      if (seq !== dhReader.seq) return;
+      dhReader.translations.set(key, data);
+      dhReader.translated = data;
+      dhReader.translation = { state: 'done', error: '', showOriginal: false };
+      renderReaderCurrent();
+    }).catch(error => {
+      if (seq !== dhReader.seq) return;
+      dhReader.translation = { state: 'error', error: (error && error.message) || '请稍后再试', showOriginal: false };
+      renderReaderCurrent();
+    });
+  }
+  async function openDhReader(url, title, board = dailyHotState.board) {
     if (!url) return;
     const seq = ++dhReader.seq;
+    const key = board + '\n' + url;
+    dhReader.current = { board, url, title: title || '' };
+    dhReader.original = null;
+    dhReader.translated = null;
+    dhReader.translation = { state: 'idle', error: '', showOriginal: false };
     dhReader.title.textContent = title || '热点阅读';
     dhReader.source.textContent = '正在抓取正文…';
     dhReader.body.replaceChildren(dhReaderNode('p', 'dh-reader-loading', '正在获取原文内容，请稍候…'));
     dhReader.origin.href = url;
     dhReader.origin.classList.remove('hidden');
     if (!dhReader.dialog.open) dhReader.dialog.showModal();
-    const cached = dhReader.cache.get(url);
+    const cached = dhReader.cache.get(key);
     if (cached) {
-      if (seq === dhReader.seq) renderDhReader(cached, title);
+      if (seq === dhReader.seq) {
+        dhReader.original = cached;
+        renderDhReader(cached, title);
+        translateDhReader(seq, board, url);
+      }
       return;
     }
     try {
-      const data = await api('/api/daily-hot/read?url=' + encodeURIComponent(url));
+      const data = await api('/api/daily-hot/read?board=' + encodeURIComponent(board) + '&url=' + encodeURIComponent(url));
       if (seq !== dhReader.seq) return;
-      dhReader.cache.set(url, data);
+      dhReader.cache.set(key, data);
+      dhReader.original = data;
       renderDhReader(data, title);
+      translateDhReader(seq, board, url);
     } catch (error) {
       if (seq !== dhReader.seq) return;
       dhReader.source.textContent = '读取失败';
@@ -862,7 +938,7 @@
     const read = e.target.closest('[data-read-url]');
     if (read) {
       e.preventDefault();
-      openDhReader(read.dataset.readUrl, read.dataset.readTitle || '');
+      openDhReader(read.dataset.readUrl, read.dataset.readTitle || '', dailyHotState.board);
       return;
     }
     const chip = e.target.closest('[data-source]');
@@ -875,6 +951,19 @@
   $('#dh-reader-close').addEventListener('click', () => dhReader.dialog.close());
   dhReader.dialog.addEventListener('click', e => { if (e.target === dhReader.dialog) dhReader.dialog.close(); });
   dhReader.dialog.addEventListener('close', () => { dhReader.seq++; });
+  dhReader.body.addEventListener('click', e => {
+    const toggle = e.target.closest('[data-reader-translate-toggle]');
+    if (toggle) {
+      if (dhReader.translation.state !== 'done') return;
+      dhReader.translation.showOriginal = !dhReader.translation.showOriginal;
+      renderReaderCurrent();
+      return;
+    }
+    const retry = e.target.closest('[data-reader-translate-retry]');
+    if (retry && dhReader.current) {
+      translateDhReader(dhReader.seq, dhReader.current.board, dhReader.current.url);
+    }
+  });
   // ---------- 每周菜单 ----------
   const MEAL_NAMES = { breakfast: '早', lunch: '午', dinner: '晚' };
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];

@@ -40,7 +40,7 @@ window.AiSettings = (() => {
       numbers: [['timeoutSec', '超时（秒）', '默认 90'], ['dailyLimit', '每日上限（0 不限）', '默认 20']], hasExtra: true,
     },
     {
-      name: 'translate', label: '热点翻译', hint: '把「每日热点」里综合热点和 AI 科技的英文标题、上榜原因译成中文；默认沿用 AI 问答或周报整理的模型，也可以单独指定中转站和模型。只有点击榜单上的「翻译成中文」才会调用。',
+      name: 'translate', label: '热点翻译', hint: '把「每日热点」里综合热点和 AI 科技的英文标题、上榜原因，以及站内阅读打开的英文文章正文译成中文；默认沿用 AI 问答或周报整理的模型，也可以单独指定中转站和模型。榜单翻译只在点击「翻译成中文」时调用，站内阅读会在打开文章时自动翻译整篇正文，整篇计 1 次。',
       modes: ['inherit', 'off'], hasModel: true, hasFormat: true, modelHint: '留空自动沿用 / 选择模型',
       numbers: [['timeoutSec', '超时（秒）', '默认 60'], ['dailyLimit', '每日翻译次数（0 不限）', '默认 20']], hasExtra: true,
     },

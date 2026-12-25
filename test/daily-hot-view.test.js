@@ -188,7 +188,7 @@ test('render readable 模式为国内热点提供站内阅读入口', () => {
   assert.equal(noUrl.includes('站内阅读'), false);
 });
 
-test('站内阅读弹窗：页面结构与前端只在国内榜启用阅读入口', () => {
+test('站内阅读弹窗：三张榜都启用阅读入口，综合/AI 正文可翻译', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -197,17 +197,26 @@ test('站内阅读弹窗：页面结构与前端只在国内榜启用阅读入�
     assert.ok(html.includes(`id="${id}"`), id);
   }
   const app = read('public/app.js');
-  assert.match(app, /readable:\s*board === 'domestic'/);
-  assert.match(app, /\/api\/daily-hot\/read\?url=/);
+  assert.match(app, /readable:\s*true/);
+  assert.match(app, /\/api\/daily-hot\/read\?board=/);
+  assert.match(app, /\/api\/daily-hot\/read\/translate/);
   assert.match(app, /data-read-url/);
   assert.match(app, /function openDhReader/);
+  assert.match(app, /function translateDhReader/);
+  assert.match(app, /data-reader-translate-toggle/);
+  assert.match(app, /data-reader-translate-retry/);
   assert.match(app, /dh-reader-close/);
   const css = read('public/daily-hot.css');
   assert.match(css, /\.dh-reader-dialog/);
+  assert.match(css, /\.dh-reader-translate/);
   assert.match(css, /\.dh-read\b/);
   const server = read('server.js');
   assert.match(server, /\/api\\\/daily-hot\\\/read\$/);
-  assert.match(server, /dailyHotStore\.read\('domestic'\)/);
+  assert.match(server, /\/api\\\/daily-hot\\\/read\\\/translate\$/);
+  assert.match(server, /dailyHotStore\.read\(board\)/);
+  assert.match(server, /dailyHotReader\.read\(item, \{ board \}\)/);
+  assert.match(server, /dailyHotTranslator\.translateReader\(article\)/);
+  assert.match(server, /board !== 'general' && board !== 'ai'/);
 });
 
 test('render 翻译栏覆盖加载、完成、原文、失败和待翻译状态', () => {

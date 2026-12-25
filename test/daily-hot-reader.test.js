@@ -159,3 +159,93 @@ test('抓取流程：拒绝内网链接、非网页内容和无内容结果', as
   await assert.rejects(createDailyHotReader({ resolveHost }).read({ title: 'x', url: 'javascript:alert(1)' }),
     error => error instanceof ReaderError && error.status === 400);
 });
+
+test('综合/AI 站内阅读：直接抓取证据链接正文，并缓存结果', async () => {
+  const calls = [];
+  const reader = createDailyHotReader({
+    resolveHost,
+    fetchImpl: async url => {
+      calls.push(url);
+      if (url === 'https://news.example/story') {
+        return html(articleHtml('AI story headline', [
+          'The first paragraph of the English article has enough text to be extracted.',
+          'The second paragraph continues with more details about the topic.',
+        ]));
+      }
+      throw new Error('unexpected ' + url);
+    },
+  });
+  const item = { title: 'AI story headline', why: 'People are talking about it.', url: 'https://news.example/story' };
+  const result = await reader.read(item, { board: 'general' });
+  assert.equal(result.mode, 'article');
+  assert.equal(result.title, 'AI story headline');
+  assert.equal(result.site, '示例网');
+  assert.equal(result.url, 'https://news.example/story');
+  assert.equal(result.originalUrl, 'https://news.example/story');
+  assert.equal(result.paragraphs.length, 2);
+  assert.match(result.paragraphs[0], /first paragraph/);
+  assert.equal(calls.some(u => u.includes('news.so.com')), false);
+
+  await reader.read(item, { board: 'general' });
+  assert.equal(calls.length, 1);
+});
+
+test('综合/AI 站内阅读：直接抓取失败时退回搜索相关报道', async () => {
+  const calls = [];
+  const reader = createDailyHotReader({
+    resolveHost,
+    fetchImpl: async url => {
+      calls.push(url);
+      if (url === 'https://news.example/blocked') return html('forbidden', 403);
+      if (url.startsWith('https://news.so.com/ns?q=')) {
+        return html(searchHtml([
+          { url: 'https://good.example/report.html', title: '相关报道', summary: '摘要', site: '报道站' },
+        ]));
+      }
+      if (url === 'https://good.example/report.html') {
+        return html(articleHtml('相关报道标题', [
+          '这是搜索到的相关报道正文第一段，内容足够长以便通过正文长度检查与展示测试。',
+          '这是相关报道正文第二段，同样提供足够的内容完成提取并确认顺序正确。',
+        ]));
+      }
+      throw new Error('unexpected ' + url);
+    },
+  });
+  const result = await reader.read({ title: 'Topic', why: 'Reason.', url: 'https://news.example/blocked' }, { board: 'ai' });
+  assert.equal(result.mode, 'article');
+  assert.equal(result.url, 'https://good.example/report.html');
+  assert.equal(result.originalUrl, 'https://news.example/blocked');
+  assert.equal(result.paragraphs.length, 2);
+  assert.ok(calls.some(u => u.startsWith('https://news.so.com/ns?q=')));
+});
+
+test('综合/AI 站内阅读：抓不到正文时用上榜原因兜底', async () => {
+  const reader = createDailyHotReader({
+    resolveHost,
+    fetchImpl: async url => {
+      if (url === 'https://news.example/blocked') return html('forbidden', 403);
+      if (url.startsWith('https://news.so.com/ns?q=')) return html('<html></html>');
+      throw new Error('unexpected ' + url);
+    },
+  });
+  const result = await reader.read({
+    title: 'Topic', why: 'This is why the topic is spiking.', url: 'https://news.example/blocked',
+  }, { board: 'general' });
+  assert.equal(result.mode, 'summary');
+  assert.equal(result.title, 'Topic');
+  assert.deepEqual(result.paragraphs, ['This is why the topic is spiking.']);
+  assert.equal(result.site, '热点摘要');
+});
+
+test('综合/AI 站内阅读：拒绝不安全的证据链接', async () => {
+  const calls = [];
+  const reader = createDailyHotReader({
+    resolveHost: async () => ['10.0.0.8'],
+    fetchImpl: async url => { calls.push(url); throw new Error('不应请求'); },
+  });
+  await assert.rejects(
+    reader.read({ title: 'Topic', why: 'Reason.', url: 'https://internal.example/post' }, { board: 'general' }),
+    error => error instanceof ReaderError && error.status === 400,
+  );
+  assert.equal(calls.length, 0);
+});
